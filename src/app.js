@@ -836,8 +836,8 @@ function toView(e) {
 /**
  * Where a pointer is, for editing: {panel: 'source' | 'target' | 'result', x, y}
  * in that panel's own pixels (source pixels, or output pixels), or null. In the
- * side-by-side view the panel comes from where it was drawn; the Target and
- * Result views can select; the Source view alone does not edit.
+ * side-by-side view the panel comes from where it was drawn; the single views
+ * (Source, Target, Result) do not edit.
  */
 function editPoint(e) {
   const [x, y] = toView(e), v = state.view;
@@ -847,8 +847,8 @@ function editPoint(e) {
     }
     return null;
   }
-  // the source alone is for looking only: pieces are moved in Side by side, with the target in view
-  return v === 'target' || v === 'result' ? { panel: v, x, y } : null;
+  // the single views are for looking only: pieces are edited in Side by side, with everything in view
+  return null;
 }
 
 $('ffManual').addEventListener('change', (e) => {

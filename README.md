@@ -60,8 +60,9 @@ browsers block its ES modules. Any static server works.
         result updates as you go.
       - Arrow keys nudge the selected piece and `[` / `]` turn it; Delete
         takes it off the source.
-      - Click a piece on the target or the result to select it. It is marked
-        in all three panels. *Clear all*
+      - Click a piece on the target or the result panel to select it. It is
+        marked in all three panels. (The single Source, Target and Result
+        views are for looking only.) *Clear all*
         empties the source; then place a selected piece by clicking the
         source.
       - *Fine-tune* (one piece, or all) searches close to where each sits, at
