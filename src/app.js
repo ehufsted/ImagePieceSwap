@@ -836,8 +836,8 @@ function toView(e) {
 /**
  * Where a pointer is, for editing: {panel: 'source' | 'target' | 'result', x, y}
  * in that panel's own pixels (source pixels, or output pixels), or null. In the
- * side-by-side view the panel comes from where it was drawn; in a single view it
- * is that view.
+ * side-by-side view the panel comes from where it was drawn; the Target and
+ * Result views can select; the Source view alone does not edit.
  */
 function editPoint(e) {
   const [x, y] = toView(e), v = state.view;
@@ -847,7 +847,8 @@ function editPoint(e) {
     }
     return null;
   }
-  return v === 'source' || v === 'target' || v === 'result' ? { panel: v, x, y } : null;
+  // the source alone is for looking only: pieces are moved in Side by side, with the target in view
+  return v === 'target' || v === 'result' ? { panel: v, x, y } : null;
 }
 
 $('ffManual').addEventListener('change', (e) => {
@@ -903,7 +904,7 @@ $('view').addEventListener('wheel', (e) => {
   e.preventDefault();
   if (id >= 0) state.edit.sel = id;
   const p = out.pieces[target];
-  p.theta += (Math.sign(e.deltaY) * (e.shiftKey ? 0.2 : 1) * Math.PI) / 180;
+  p.theta += (Math.sign(e.deltaY) * (e.shiftKey ? 0.4 : 2) * Math.PI) / 180;   // 2 degrees a notch, 0.4 with Shift
   pieceChanged(p.id);
   render();
 }, { passive: false });
