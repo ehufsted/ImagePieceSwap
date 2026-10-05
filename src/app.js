@@ -3,7 +3,9 @@
 // writes the downloads.
 
 import { DEFAULTS, OPTIMAL_WARN, planFit, withDefaults } from './pipeline.js';
-import { pieceMapSVGs, mappingCSV } from './core/svg.js';
+import { pieceMapSVGs, mappingCSV, freeformSVGs, freeformCSV } from './core/svg.js';
+import { freeformSizes } from './freeform.js';
+import * as FV from './app/freeview.js';
 import { generateSample } from './app/samples.js';
 import { schedule as animSchedule, drawFrame } from './app/animate.js';
 import { allowedTurns } from './core/turn.js';
@@ -29,6 +31,7 @@ const state = {
   canvases: null,                          // {source, target, result, recolored}
   anim: { t: 0, playing: false, start: null, raf: 0, last: 0 },
   turned: null,                            // {key, canvas}: the source turned for the Source view
+  sprites: null,                           // freeform: one canvas per piece, for the animation
   layout: null,                            // last drawn view geometry, for pointer mapping
 };
 window.ips = state; // for poking at from the console / a test driver
@@ -196,6 +199,47 @@ for (const b of $('methodSeg').querySelectorAll('button')) {
   });
 }
 
+const isFree = () => S.layout === 'freeform';
+const FF = S.freeform;
+bindRange('ffPieces', (v) => v, (v) => { FF.pieces = v; });
+bindRange('ffFollow', (v) => `${v}%`, (v) => { FF.follow = v / 100; });
+bindRange('ffSmooth', (v) => v.toFixed(2), (v) => { FF.smooth = v; });
+bindRange('ffScale', (v) => `${v.toFixed(1)}×`, (v) => { FF.sourceScale = v; });
+$('ffAngle').addEventListener('change', (e) => {
+  FF.angleStep = Math.max(0, Math.min(180, +e.target.value || 0)); e.target.value = FF.angleStep; updateNotes(); scheduleRun();
+});
+$('ffKerf').addEventListener('change', (e) => {
+  FF.kerf = Math.max(0, +e.target.value || 0); e.target.value = FF.kerf; updateNotes(); scheduleRun();
+});
+$('ffSearch').addEventListener('change', (e) => { FF.searchWidth = +e.target.value; updateNotes(); scheduleRun(); });
+$('printMm').addEventListener('change', (e) => {
+  S.printMm = Math.max(20, +e.target.value || 200);
+  if (isFree()) { updateNotes(); if (FF.kerf > 0) scheduleRun(); }
+});
+
+/** Shows the controls that apply to the current layout. */
+function applyLayout() {
+  const free = isFree();
+  for (const b of $('layoutSeg').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.layout === S.layout));
+  $('gridGroup').hidden = free; $('freeGroup').hidden = !free;
+  $('cropSection').hidden = free;
+  for (const id of ['methodRow', 'kRow', 'rotationRow', 'methodNote', 'rotationNote']) $(id).hidden = free;
+  $('sameImageRow').hidden = free;
+  $('slotTarget').classList.toggle('off', S.sameImage && !free);
+  $('swap').disabled = S.sameImage && !free;
+  $('showGridLabel').textContent = free ? 'Outlines' : 'Grid';
+  $('statMovedLabel').textContent = free ? 'source used' : 'moved';
+  $('view').classList.toggle('drag', state.view === 'source' && !free);
+  $('hint').textContent = (free ? FREE_HINTS : HINTS)[state.view] || '';
+}
+for (const b of $('layoutSeg').querySelectorAll('button')) {
+  b.addEventListener('click', () => {
+    S.layout = b.dataset.layout;
+    state.out = null; state.canvases = null; state.sprites = null;
+    applyLayout(); updateNotes(); render(); scheduleRun(0);
+  });
+}
+
 function resetCrop(run = true) {
   S.crop = { ...DEFAULTS.crop };
   $('zoom').value = 1; $('zoomVal').textContent = '1.00';
@@ -206,12 +250,13 @@ function resetCrop(run = true) {
 /** The grid and fit the next run will use, from the images loaded now. */
 function plan() {
   const { source, target } = state.images;
-  if (!source || (!target && !S.sameImage)) return null;
+  if (isFree() || !source || (!target && !S.sameImage)) return null;
   const t = S.sameImage ? source.canvas : target.canvas;
   return planFit(source.canvas.width, source.canvas.height, t.width, t.height, S);
 }
 
 function updateNotes() {
+  if (isFree()) { freeNotes(); return; }
   const p = plan();
   if (!p) { $('gridNote').textContent = ''; $('methodNote').textContent = ''; $('rotationNote').textContent = ''; return; }
   const g = p.g;
@@ -232,6 +277,19 @@ function updateNotes() {
       : 'Greedy: fills slots from the middle out, each with the best piece left. Fast; weaker toward the edges.';
     mn.className = 'note';
   }
+}
+
+function freeNotes() {
+  const { source, target } = state.images;
+  if (!source || !target) { $('gridNote').textContent = ''; return; }
+  const z = freeformSizes(target.canvas.width, target.canvas.height, source.canvas.width, source.canvas.height, S);
+  const each = Math.sqrt((z.W * z.H) / FF.pieces);
+  const mm = S.printMm / z.W;
+  const lowRes = Math.max(z.SW / source.canvas.width, z.SH / source.canvas.height);
+  $('gridNote').textContent = `About ${FF.pieces} pieces of ~${Math.round(each)} px (${(each * mm).toFixed(1)} mm); ` +
+    `result ${z.W} × ${z.H} px (${S.printMm} mm wide); source ${z.SW} × ${z.SH} px, printed ${Math.round(z.SW * mm)} mm wide.` +
+    (FF.kerf > 0 ? ` Kerf ${(FF.kerf / mm).toFixed(1)} px.` : '') +
+    (lowRes > 1.5 ? ` The source image is ${lowRes.toFixed(1)}× enlarged at this size: it will look soft.` : '');
 }
 
 // ---------- worker ----------
@@ -258,7 +316,8 @@ function scheduleRun(delay = 200) {
 
 function run() {
   const { source, target } = state.images;
-  if (!source || (!target && !S.sameImage)) return;
+  const same = S.sameImage && !isFree();
+  if (!source || (!target && !same)) return;
   // a long optimal run cannot be interrupted from inside: replace the worker
   if (busy && worker) { worker.terminate(); worker = null; }
   if (!worker) worker = makeWorker();
@@ -266,7 +325,7 @@ function run() {
   setStatus('working…');
   worker.postMessage({
     type: 'run', jobId: ++jobId, source: source.data,
-    target: S.sameImage ? null : target.data, settings: JSON.parse(JSON.stringify(S)),
+    target: same ? null : target.data, settings: JSON.parse(JSON.stringify(S)),
   });
 }
 
@@ -278,6 +337,7 @@ function toCanvas(rgba) {
 }
 
 function onDone(out) {
+  if (out.mode !== S.layout) return;   // finished just after the layout was switched
   state.out = out;
   state.canvases = {
     source: toCanvas(out.images.source),
@@ -285,15 +345,24 @@ function onDone(out) {
     result: toCanvas(out.images.result),
     recolored: out.images.recolored ? toCanvas(out.images.recolored) : null,
   };
-  state.anim.start = animSchedule(out);
+  if (out.mode === 'freeform') state.sprites = FV.buildSprites(out, state.canvases.result);
+  else state.anim.start = animSchedule(out);
   const recBtn = document.querySelector('#viewSeg [data-view=recolored]');
   recBtn.hidden = !out.images.recolored;
   if (recBtn.hidden && state.view === 'recolored') setView('result');
   const g = out.grid, st = out.stats;
-  $('statPieces').textContent = `${g.cols} × ${g.rows} = ${g.n} pieces`;
   $('statErr').textContent = `${st.meanError.toFixed(1)} ${st.errorUnit}`;
-  $('statMoved').textContent = `${st.moved} / ${g.n}`;
-  $('statTurnedWrap').hidden = st.turns.length < 2;
+  if (out.mode === 'freeform') {
+    $('statPieces').textContent = `${st.placed} / ${g.n} pieces placed`;
+    $('statPieces').className = st.placed < g.n ? 'warn' : '';
+    $('statMoved').textContent = `${Math.round(100 * st.sourceUsed)}%`;
+    $('statTurnedWrap').hidden = st.angles < 2;
+  } else {
+    $('statPieces').textContent = `${g.cols} × ${g.rows} = ${g.n} pieces`;
+    $('statPieces').className = '';
+    $('statMoved').textContent = `${st.moved} / ${g.n}`;
+    $('statTurnedWrap').hidden = st.turns.length < 2;
+  }
   $('statTurned').textContent = `${st.turned} / ${g.n}`;
   $('statTime').textContent = `${(out.timing.total / 1000).toFixed(2)} s`;
   $('fitNote').textContent = out.notes.join(' ');
@@ -318,12 +387,21 @@ const HINTS = {
   recolored: 'The recolored copy used for matching (not in the result)',
 };
 
+const FREE_HINTS = {
+  source: 'Where each piece is cut from the source',
+  target: 'The target, split into pieces',
+  result: 'The pieces cut from the source, in place',
+  compare: 'Source · target · result',
+  animate: 'Each piece lifts out of the source, turns, and flies into place',
+  recolored: 'The recolored copy used for matching (not in the result)',
+};
+
 function setView(v) {
   state.view = v;
   for (const b of $('viewSeg').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.view === v));
   $('animControls').hidden = v !== 'animate';
-  $('hint').textContent = HINTS[v] || '';
-  $('view').classList.toggle('drag', v === 'source');
+  $('hint').textContent = (isFree() ? FREE_HINTS : HINTS)[v] || '';
+  $('view').classList.toggle('drag', v === 'source' && !isFree());
   if (v === 'animate') { state.anim.t = 0; play(true); } else play(false);
   render();
 }
@@ -449,8 +527,60 @@ function drawCompare() {
   });
 }
 
+function renderFree() {
+  const v = state.view, out = state.out, C = state.canvases;
+  const showOut = $('showGrid').checked, showNum = $('showNumbers').checked;
+  if (!out) {   // before a result: just the source
+    if (v === 'source' && state.images.source) {
+      const c = state.images.source.canvas;
+      prepare(c.width, c.height).drawImage(c, 0, 0);
+    }
+    return;
+  }
+  const { W, H } = out.grid, { W: SW, H: SH } = out.source;
+  if (v === 'source' || v === 'recolored') {
+    const ctx = prepare(SW, SH);
+    ctx.drawImage(v === 'recolored' && C.recolored ? C.recolored : C.source, 0, 0, SW, SH);
+    FV.drawOutlines(ctx, out.pieces, 'cut', state.layout.scale, FV.toSource, '#ababff');
+    if (showNum) FV.drawNumbers(ctx, out, 'src', state.layout.scale);
+    return;
+  }
+  if (v === 'compare') {
+    const stage = $('stage');
+    const sc = FV.sceneLayout(out, stage.clientWidth - 28, stage.clientHeight - 28);
+    const gap = Math.round(0.03 * Math.max(W, H));
+    const hz = sc.w > sc.h;
+    const tw = hz ? SW + 2 * (W + gap) : Math.max(SW, W), th = hz ? Math.max(SH, H) : SH + 2 * (H + gap);
+    const ctx = prepare(tw, th);
+    ctx.fillStyle = '#303030'; ctx.fillRect(0, 0, tw, th);
+    ctx.drawImage(C.source, 0, 0);
+    FV.drawOutlines(ctx, out.pieces, 'cut', state.layout.scale, FV.toSource, '#ababff');
+    const at = (k) => (hz ? [SW + gap + k * (W + gap), 0] : [0, SH + gap + k * (H + gap)]);
+    [C.target, C.result].forEach((c, k) => {
+      const [x, y] = at(k);
+      ctx.drawImage(c, x, y);
+      if (showOut) { ctx.save(); ctx.translate(x, y); FV.drawOutlines(ctx, out.pieces, 'outline', state.layout.scale); ctx.restore(); }
+    });
+    return;
+  }
+  if (v === 'animate') {
+    const stage = $('stage');
+    const sc = FV.sceneLayout(out, stage.clientWidth - 28, stage.clientHeight - 28);
+    const ctx = prepare(sc.w, sc.h);
+    FV.drawFrame(ctx, out, sc, C, state.sprites, state.anim.t);
+    $('animT').value = Math.round(state.anim.t * 1000);
+    return;
+  }
+  const ctx = prepare(W, H);
+  ctx.drawImage(v === 'target' ? C.target : C.result, 0, 0);
+  if (showOut) FV.drawOutlines(ctx, out.pieces, 'outline', state.layout.scale);
+  if (showNum) FV.drawNumbers(ctx, out, 'dst', state.layout.scale);
+}
+
 function render() {
   const v = state.view;
+  if (isFree()) { renderFree(); return; }
+  if (state.out && state.out.mode !== 'grid') return;
   if (v === 'source') { if (state.images.source) drawSourceView(); return; }
   if (!state.out) return;
   const { grid: g, pieces } = state.out, C = state.canvases;
@@ -537,7 +667,7 @@ function download(name, blob) {
 }
 const baseName = () => {
   const n = (s) => (s ? s.name.replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '_') : 'image');
-  return S.sameImage ? `${n(state.images.source)}_shuffled` : `${n(state.images.source)}_to_${n(state.images.target)}`;
+  return S.sameImage && !isFree() ? `${n(state.images.source)}_shuffled` : `${n(state.images.source)}_to_${n(state.images.target)}`;
 };
 
 $('exportPng').addEventListener('click', () => {
@@ -546,11 +676,19 @@ $('exportPng').addEventListener('click', () => {
 });
 $('exportCsv').addEventListener('click', () => {
   if (!state.out) return;
-  download(`${baseName()}_mapping.csv`, new Blob([mappingCSV(state.out.pieces)], { type: 'text/csv' }));
+  const csv = state.out.mode === 'freeform' ? freeformCSV(state.out, S.printMm) : mappingCSV(state.out.pieces);
+  download(`${baseName()}_mapping.csv`, new Blob([csv], { type: 'text/csv' }));
 });
 function svgs() {
+  if (state.out.mode === 'freeform') {
+    return freeformSVGs(state.out, {
+      widthMm: S.printMm,
+      sourceHref: state.canvases.source.toDataURL('image/png'),
+      layoutHref: state.canvases.result.toDataURL('image/png'),
+    });
+  }
   return pieceMapSVGs(state.out.grid, state.out.pieces, {
-    widthMm: Math.max(20, +$('printMm').value || 200),
+    widthMm: S.printMm,
     sourceHref: state.canvases.source.toDataURL('image/png'),
     layoutHref: state.canvases.result.toDataURL('image/png'),
   });
@@ -566,5 +704,6 @@ $('exportLayoutSvg').addEventListener('click', () => {
 
 // ---------- start ----------
 
+applyLayout();
 setView('result');
 Promise.all([loadSample('source', 'monalisa'), loadSample('target', 'starry')]);

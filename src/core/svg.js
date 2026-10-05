@@ -83,3 +83,90 @@ export function mappingCSV(pieces) {
   }
   return rows.join('\n') + '\n';
 }
+
+// ---------- freeform pieces ----------
+//
+// The same two sheets for pieces cut from an oversized source, at one scale
+// (the result printed `printMm` wide; the source sheet larger by the same
+// pixels-per-mm):
+//   source sheet  the source with each piece's CUT path (its outline grown by
+//                 half the kerf, so the finished piece is exactly its size),
+//                 turned and placed where it is cut, numbered; the number is
+//                 turned with the piece, so it reads upright once the piece is
+//                 turned into place
+//   layout sheet  the target's outlines, numbered upright, over a faint result
+
+const loopPath = (loops, map) => loops.map((l) => {
+  const pts = l.xs.map((x, i) => map(x, l.ys[i]));
+  return `M${pts.map(([x, y]) => `${r3(x)} ${r3(y)}`).join('L')}Z`;
+}).join('');
+
+function freeSheet(W, H, widthMm, { href, opacity, title, paths, labels, font }) {
+  const heightMm = (widthMm * H) / W, pxPerMm = W / widthMm;
+  const out = [
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" ` +
+    `width="${r3(widthMm)}mm" height="${r3(heightMm)}mm" viewBox="0 0 ${W} ${H}">`,
+    `<title>${esc(title)}</title>`,
+    `<rect width="${W}" height="${H}" fill="#fff"/>`,
+  ];
+  if (href) {
+    out.push(`<image x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" ` +
+      `opacity="${opacity}" href="${esc(href)}" xlink:href="${esc(href)}"/>`);
+  }
+  out.push(`<g fill="none" stroke="#000" stroke-width="${r3(0.2 * pxPerMm)}" stroke-linejoin="round">`);
+  for (const d of paths) out.push(`<path d="${d}"/>`);
+  out.push('</g>');
+  out.push(`<g font-family="sans-serif" font-size="${r3(font)}" text-anchor="middle" dominant-baseline="central" ` +
+    `fill="#000" stroke="#fff" stroke-width="${r3(font * 0.18)}" paint-order="stroke">`);
+  for (const [x, y, label, deg] of labels) {
+    const t = deg ? ` transform="rotate(${r3(deg)} ${r3(x)} ${r3(y)})"` : '';
+    const bar = r3(font * 0.3 * String(label).length);
+    out.push(`<g${t}><text x="${r3(x)}" y="${r3(y)}">${label}</text>` +
+      `<path d="M${r3(x - bar)} ${r3(y + font * 0.6)}h${r3(2 * bar)}" stroke-width="${r3(font * 0.1)}" stroke="#000" paint-order="normal"/></g>`);
+  }
+  out.push('</g></svg>');
+  return out.join('\n');
+}
+
+/**
+ * @param {object} out  a freeform pipeline result
+ * @param {{widthMm?:number, sourceHref?:string, layoutHref?:string}} opts
+ * @returns {{source:string, layout:string}}
+ */
+export function freeformSVGs(out, { widthMm = 200, sourceHref = null, layoutHref = null } = {}) {
+  const { W, H, n } = out.grid, { W: SW, H: SH } = out.source;
+  const placed = out.pieces.filter((p) => p.placed);
+  const font = Math.max(2, 0.35 * Math.sqrt((W * H) / Math.max(1, n)) * 0.6);
+  const toSrc = (p) => {
+    const co = Math.cos(p.theta), si = Math.sin(p.theta);
+    return (x, y) => {
+      const dx = x - p.c[0], dy = y - p.c[1];
+      return [p.u[0] + co * dx - si * dy, p.u[1] + si * dx + co * dy];
+    };
+  };
+  return {
+    source: freeSheet(SW, SH, (widthMm * SW) / W, {
+      href: sourceHref, opacity: 1, title: 'Source: cut along the lines', font,
+      paths: placed.map((p) => loopPath(p.cut, toSrc(p))),
+      labels: placed.map((p) => [p.u[0], p.u[1], p.label, (p.theta * 180) / Math.PI]),
+    }),
+    layout: freeSheet(W, H, widthMm, {
+      href: layoutHref, opacity: 0.3, title: 'Layout: place each numbered piece here, its number upright', font,
+      paths: out.pieces.map((p) => loopPath(p.outline, (x, y) => [x, y])),
+      labels: out.pieces.map((p) => [p.c[0], p.c[1], p.label, 0]),
+    }),
+  };
+}
+
+/** One row per freeform piece, in mm at the print scale: where its center is cut and placed, and the turn. */
+export function freeformCSV(out, widthMm = 200) {
+  const mm = widthMm / out.grid.W;
+  const rows = ['piece,placed,src_x_mm,src_y_mm,turn_ccw_deg,dst_x_mm,dst_y_mm,area_mm2,error'];
+  for (const p of out.pieces) {
+    rows.push([p.label, p.placed ? 1 : 0,
+      p.placed ? (p.u[0] * mm).toFixed(2) : '', p.placed ? (p.u[1] * mm).toFixed(2) : '',
+      p.placed ? p.turnDeg : '', (p.c[0] * mm).toFixed(2), (p.c[1] * mm).toFixed(2),
+      (p.area * mm * mm).toFixed(1), (p.error ?? 0).toFixed(3)].join(','));
+  }
+  return rows.join('\n') + '\n';
+}

@@ -11,6 +11,10 @@ import * as assign from './core.assign.js';
 import * as assemble from './core.assemble.js';
 import * as svg from './core.svg.js';
 import * as pipeline from './pipeline.js';
+import * as fft from './core.fft.js';
+import * as seg from './core.segment.js';
+import * as slab from './core.slab.js';
+import * as freeform from './freeform.js';
 
 export const SECTIONS = [
   ['core.color', color],
@@ -22,6 +26,10 @@ export const SECTIONS = [
   ['core.assemble', assemble],
   ['core.svg', svg],
   ['pipeline', pipeline],
+  ['core.fft', fft],
+  ['core.segment', seg],
+  ['core.slab', slab],
+  ['freeform', freeform],
 ];
 
 /** Headless: run every section (or those named) synchronously. */

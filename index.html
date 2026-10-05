@@ -171,14 +171,22 @@
           </div>
         </div>
         <input type="file" id="file" accept="image/*" hidden>
-        <label class="check"><input type="checkbox" id="sameImage"> Same image: rearrange the pieces into themselves</label>
+        <label class="check" id="sameImageRow"><input type="checkbox" id="sameImage"> Same image: rearrange the pieces into themselves</label>
         <p class="note">The left image is cut up, and its pieces are moved to rebuild the right one. With <i>Same image</i>, no piece may stay where it was.</p>
       </div>
     </details>
 
     <details open>
-      <summary>Grid</summary>
+      <summary>Pieces</summary>
       <div class="body">
+        <div class="row">
+          <label>Shape</label>
+          <div class="seg" id="layoutSeg">
+            <button data-layout="grid" aria-pressed="true">Grid</button>
+            <button data-layout="freeform" aria-pressed="false">Freeform</button>
+          </div>
+        </div>
+        <div class="group" id="gridGroup">
         <div class="row">
           <label for="cols">Columns</label>
           <input type="range" id="cols" min="2" max="120" step="1" value="24">
@@ -189,6 +197,49 @@
           <label for="rows">Rows</label>
           <input type="range" id="rows" min="2" max="120" step="1" value="18">
           <span class="val" id="rowsVal">18</span>
+        </div>
+        </div>
+        <div class="group" id="freeGroup" hidden>
+          <div class="row">
+            <label for="ffPieces">Pieces</label>
+            <input type="range" id="ffPieces" min="4" max="300" step="1" value="60">
+            <span class="val" id="ffPiecesVal">60</span>
+          </div>
+          <div class="row">
+            <label for="ffFollow">Follow edges</label>
+            <input type="range" id="ffFollow" min="0" max="100" step="5" value="50">
+            <span class="val" id="ffFollowVal">50%</span>
+          </div>
+          <div class="row">
+            <label for="ffSmooth">Smooth outlines</label>
+            <input type="range" id="ffSmooth" min="0" max="3" step="0.25" value="1">
+            <span class="val" id="ffSmoothVal">1.00</span>
+          </div>
+          <div class="row">
+            <label for="ffScale">Source size</label>
+            <input type="range" id="ffScale" min="1.1" max="4" step="0.1" value="2">
+            <span class="val" id="ffScaleVal">2.0×</span>
+          </div>
+          <div class="row">
+            <label for="ffAngle">Angle step</label>
+            <input type="number" id="ffAngle" min="0" max="180" step="1" value="15">
+            <span class="unit">° (0: no turning)</span>
+          </div>
+          <div class="row">
+            <label for="ffKerf">Kerf</label>
+            <input type="number" id="ffKerf" min="0" max="10" step="0.05" value="0">
+            <span class="unit">mm</span>
+          </div>
+          <div class="row">
+            <label for="ffSearch">Search detail</label>
+            <select id="ffSearch">
+              <option value="80">Coarse (fast)</option>
+              <option value="120" selected>Normal</option>
+              <option value="160">Fine</option>
+              <option value="200">Finest (slow)</option>
+            </select>
+          </div>
+          <p class="note">The target is split into pieces along its own edges, and each piece is cut from wherever it fits best in the source, at any of the allowed angles. No source is used twice, so the source must be larger than the result: <i>Source size</i> is its width as a multiple of the result&rsquo;s, at the same scale. The kerf is in mm at the print width under Output; cut paths are offset for it, and pieces in the source are kept at least a kerf apart.</p>
         </div>
         <div class="row">
           <label for="outWidth">Output width</label>
@@ -204,7 +255,7 @@
       </div>
     </details>
 
-    <details open>
+    <details open id="cropSection">
       <summary>Crop</summary>
       <div class="body">
         <label class="check"><input type="checkbox" id="autoRotate" checked> Turn the source to match the target&rsquo;s orientation</label>
@@ -221,14 +272,14 @@
     <details open>
       <summary>Matching</summary>
       <div class="body">
-        <div class="row">
+        <div class="row" id="methodRow">
           <label>Method</label>
           <div class="seg" id="methodSeg">
             <button data-method="optimal" aria-pressed="true">Optimal</button>
             <button data-method="greedy" aria-pressed="false">Greedy</button>
           </div>
         </div>
-        <div class="row">
+        <div class="row" id="kRow">
           <label for="k">Compare detail</label>
           <input type="range" id="k" min="1" max="8" step="1" value="4">
           <span class="val" id="kVal">4</span>
@@ -241,7 +292,7 @@
             <option value="lum">Lightness only</option>
           </select>
         </div>
-        <div class="row">
+        <div class="row" id="rotationRow">
           <label for="rotation">Rotation</label>
           <select id="rotation">
             <option value="none" selected>Off</option>
@@ -318,7 +369,7 @@
         <button data-view="animate" aria-pressed="false">Animate</button>
         <button data-view="recolored" aria-pressed="false">Recolored</button>
       </div>
-      <label class="check"><input type="checkbox" id="showGrid"> Grid</label>
+      <label class="check"><input type="checkbox" id="showGrid"> <span id="showGridLabel">Grid</span></label>
       <label class="check"><input type="checkbox" id="showNumbers"> Numbers</label>
       <div class="anim" id="animControls" hidden>
         <button class="mini" id="animPlay">&#9654; Play</button>
@@ -338,7 +389,7 @@
 <footer>
   <span><b id="statPieces">—</b></span>
   <span title="RMS difference between each piece and the slot it fills, averaged over pieces">mean error <b id="statErr">—</b></span>
-  <span>moved <b id="statMoved">—</b></span>
+  <span id="statMovedWrap"><span id="statMovedLabel">moved</span> <b id="statMoved">—</b></span>
   <span id="statTurnedWrap" hidden>turned <b id="statTurned">—</b></span>
   <span>time <b id="statTime">—</b></span>
   <span id="fitNote" class="note"></span>

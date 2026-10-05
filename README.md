@@ -20,6 +20,26 @@ browsers block its ES modules. Any static server works.
   image to make. Drop or click to load either one, or pick a sample. ⇄ swaps
   them. *Same image* rearranges an image into itself, and no piece may stay
   where it was.
+- **Pieces: Grid or Freeform.**
+  - *Grid* cuts both images into the same equal pieces and swaps them
+    (everything below about the grid, crop and matching).
+  - *Freeform* follows the reference script `unevenPatchesWithRotation.m`.
+    The target is split into irregular pieces along its own edges, and each
+    piece is cut from wherever it fits best in the source, at any multiple of
+    the *Angle step* (0 means no turning). No source is used twice, so the
+    source must be larger than the result: *Source size* is its width as a
+    multiple of the result's, at the same scale.
+    - *Pieces* sets roughly how many.
+    - *Follow edges* sets how closely piece borders track the target's edges
+      (0 gives compact blobs).
+    - *Smooth outlines* rounds off ragged borders.
+    - *Search detail* trades speed for precision. 60 pieces at 15° steps take
+      about 11 s; at 30° steps about 7 s; with no turning about 1 s.
+    - *Kerf* (in mm, at the print width under Output) offsets every cut path
+      by half the kerf and keeps pieces in the source at least a kerf apart.
+    - The cut sheet prints at the same scale as the layout, with each number
+      turned with its piece. Turn the piece until its number is upright, and
+      it fits the layout.
 - **Grid.** Choose the number of columns. Pieces are square, or untick *Square
   pieces* to set the rows too and get rectangles. Every piece is the same size,
   so any piece fits any slot. *Output width* is the result's size in pixels.
@@ -98,6 +118,6 @@ See `docs/architecture.md`.
 
 ## Planned
 
-- Shapes other than rectangles (the piece model already carries an
-  `outline`).
-- Free rotation.
+- Quadtree pieces: big squares where the target is flat, small ones where it
+  is detailed, swapped within each size.
+- Free rotation for grid pieces.

@@ -12,7 +12,11 @@ core/      color (sRGB, unit Lab), raster (RGB float rasters, resampling,
            order), turn (quarter turns), paletteSwap (the color-match port),
            assign (cost, greedy, Hungarian), pieces (the piece model),
            assemble, svg (piece map + CSV)
-pipeline.js  the whole chain; imports core/ only
+           fft (radix-2, 1-D and 2-D), segment (the target split into freeform
+           pieces), slab (the FFT placement search), edt and contour (copied
+           from HalftoneCuttable: exact distance transform; traced, oriented
+           outlines)
+pipeline.js  the whole chain; imports core/ only; freeform.js for that layout
 worker.js  wraps pipeline.js
 app.js     UI; the only DOM user. app/animate.js draws the Animate view,
            app/samples.js makes the procedural samples (copied)
@@ -139,6 +143,57 @@ piece is the same size and any piece fits any slot.
 - **For the hand-made version,** every number is underlined. The layout
   sheet draws each number turned with its piece; the cut sheet keeps them
   upright.
+
+## Freeform pieces (cut from a slab)
+
+`unevenPatchesWithRotation.m`'s approach: the TARGET decides the pieces, and the
+source is a slab they are cut from, with waste.
+
+- **Segmentation** (`core/segment.js`) is SLIC: k-means on (x, y, L*, a*, b*)
+  from a grid of seeds, `D² = ΔE² + m²(ds/S)²`. *Follow edges* sets m from 45
+  (compact) down to 8. A sweep showed that much below 8, pixel noise outweighs
+  position: on an 11 ΔE edge with noise, m = 2 straddled it as often as
+  compact pieces did, and m = 8 never did. The reference's blurred-indicator
+  argmax smooths outlines. Then every piece is made ONE 4-connected region
+  (stray parts join the neighbor they share the most border with), and
+  pieces under a fifth of the average size are merged away. Labels are
+  upsampled to full size by the same blurred indicators read bilinearly, and
+  repaired again, so outlines are smooth curves rather than staircases of
+  work pixels.
+- **Search, by convolution** (`core/slab.js`), not the reference's random
+  perturbation. For a piece at angle θ, the masked difference at every source
+  position is `corr(ΣS², M) − 2Σ corr(S_c, M·T_c) + Σ M|T|²`. That takes one
+  pass of FFT correlations per angle, with two real kernels packed into each
+  complex transform, and two real results unpacked from one inverse. Overlap
+  with used source is one more correlation and must be 0. Candidates are local
+  minima, so a list of 24 holds distinct places. The harness checks it against
+  the direct sum, and plants pieces in a source: at 90° steps each is found at
+  its exact place and turn with score 0, and at 30° steps within a pixel.
+- **Coarse to fine.** The FFTs run on a half-size source, then each candidate
+  is refined at full search resolution by the direct difference over ±2 px.
+  Together with copying columns to a contiguous buffer in `fft2` (a 256×512
+  transform: 16.5 → 5.0 ms), this took 60 pieces at 15° steps from 99 s to
+  11 s, with the mean error unchanged (19.2 vs 19.3/255).
+- **Geometry.** A piece's center c is its centroid snapped to a pixel center;
+  a placement maps target p to source `q = u + R(θ)(p − c)`. Unturned and
+  quarter-turned pieces therefore copy source pixels exactly (tested), and
+  other angles read bilinearly. The output is a whole multiple f of the
+  search resolution, so work and full-size placements agree exactly.
+- **No overlap, kerf included, by construction.** The search runs at work
+  resolution with the used area grown by one work pixel plus the kerf. That
+  margin only prunes. Each candidate is then checked at FULL resolution: its
+  footprint (every source pixel whose center maps back into the piece, so it
+  has no holes, unlike forward mapping) must miss a keep-out map of used
+  source grown by the kerf. The first candidate that passes is taken, with up
+  to 240 tried. The harness recomputes every footprint independently and
+  checks no pixel is shared, and with a 3 px kerf at 30° steps that every
+  two pieces are more than 3 px apart.
+- **Cut paths** come from each piece's signed distance to its pixel-edge
+  boundary, contoured (HalftoneCuttable's marching squares) at 0 for the
+  layout and at kerf/2 for the cut sheet. The piece then comes out exactly
+  its size after the beam's width. Areas match the pixel count within 4%.
+- **When the source is too small**, pieces that fit nowhere are left out,
+  black in the result, and the app says how many.
 
 ## The piece model
 

@@ -20,9 +20,13 @@ import { recolor } from './core/paletteSwap.js';
 import { solveGreedy, solveOptimal } from './core/assign.js';
 import { buildPieces } from './core/pieces.js';
 import { allowedTurns, turnThumbs } from './core/turn.js';
+import { runFreeform, FREEFORM_DEFAULTS } from './freeform.js';
 import { assemble } from './core/assemble.js';
 
 export const DEFAULTS = {
+  layout: 'grid',        // 'grid' | 'freeform' (cut from an oversized source)
+  freeform: { ...FREEFORM_DEFAULTS },
+  printMm: 200,          // print width of the result, for the SVGs and the kerf
   cols: 24,
   rows: 24,
   square: true,
@@ -54,7 +58,8 @@ function lightness(data) {
 /** Normalized settings: DEFAULTS under whatever is given, nested objects included. */
 export function withDefaults(settings = {}) {
   return { ...DEFAULTS, ...settings, crop: { ...DEFAULTS.crop, ...(settings.crop || {}) },
-    colorMatch: { ...DEFAULTS.colorMatch, ...(settings.colorMatch || {}) } };
+    colorMatch: { ...DEFAULTS.colorMatch, ...(settings.colorMatch || {}) },
+    freeform: { ...DEFAULTS.freeform, ...(settings.freeform || {}) } };
 }
 
 /**
@@ -80,6 +85,10 @@ export function planFit(srcW, srcH, tgtW, tgtH, settings) {
  * @param {{onProgress?:(stage:string)=>void}} hooks
  */
 export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () => {} } = {}) {
+  if (settings.layout === 'freeform') {
+    // same-image mode does not apply: the source must be larger than the target
+    return runFreeform(srcRGBA, tgtRGBA || srcRGBA, withDefaults({ ...settings, sameImage: false }), { onProgress });
+  }
   const same = !!settings.sameImage || !tgtRGBA;
   const s = withDefaults({ ...settings, sameImage: same });
   const timing = {};
@@ -135,6 +144,7 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
   if (fit.rotate) notes.push('Source turned a quarter to match the target\'s orientation.');
   if (limited) notes.push('Pieces are not square, so they turn by half turns only.');
   return {
+    mode: 'grid',
     grid: g,
     fit,
     settings: s,
