@@ -24,6 +24,7 @@ import { runFreeform, runFreeformAsync, FREEFORM_DEFAULTS } from './freeform.js'
 import { quadSplit, matchQuadtree, QUAD_DEFAULTS } from './quadtree.js';
 import { finishTwoSided, TWOSIDED_DEFAULTS } from './twosided.js';
 import { maskSet, eachPixel, fits, tabTurns } from './core/tabs.js';
+import { metricFor } from './core/metric.js';
 import { assemble } from './core/assemble.js';
 
 export const DEFAULTS = {
@@ -43,6 +44,7 @@ export const DEFAULTS = {
   method: 'optimal',     // 'greedy' | 'optimal'
   k: 4,                  // thumbnail size compared, across
   compare: 'rgb',        // 'rgb' | 'lab' | 'lum' (L alone)
+  metric: 'ssd',         // 'ssd' (summed squared difference) | 'ssim' (structural similarity)
   // photomosaicFn's default paletteSwapParams = {2, 'rgb'}; mode 'off' | 'meanstd' | 'hist' | 'mkl' | 'palette'
   colorMatch: { mode: 'hist', space: 'rgb', lightnessOnly: false, strength: 1 },
   tabs: { style: 'off', size: 1 },  // jigsaw tabs on grid and two-sided pieces: 'off' | 'classic' | 'twin'
@@ -142,13 +144,16 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
   const turns = tabbed ? tabTurns(s.tabs.style, allowedT.turns) : allowedT.turns;
   // turned as triples, then (for lightness) reduced to L
   const keep = (data) => (lum ? lightness(data) : data);
-  const As = turns.map((q) => ({ q, data: keep(turnThumbs(Ad, g.n, A.kx, A.ky, q)) }));
-  const Bk = keep(Bd), d = lum ? A.d / 3 : A.d;
+  const d = lum ? A.d / 3 : A.d;
+  const metric = metricFor(s.metric, { kx: A.kx, ky: A.ky, C: lum ? 1 : 3, d, scale: s.compare === 'rgb' ? 255 : UNIT_LAB_DE });
+  const As = turns.map((q) => ({ q, data: metric.prep(keep(turnThumbs(Ad, g.n, A.kx, A.ky, q))) }));
+  const Bk = metric.prep(keep(Bd));
   lap('thumbnails');
 
   const progress = (done, n) => onProgress(`placing pieces ${done}/${n}`);
   // tabbed pieces only go where their shape fits (a border piece needs a slot with the same flat sides)
-  const opts = { forbidSame: same, onProgress: progress, allowed: tabbed ? (i, j, q) => fits(i, j, q, g) : null };
+  const opts = { forbidSame: same, onProgress: progress, allowed: tabbed ? (i, j, q) => fits(i, j, q, g) : null,
+    cost: metric.kind === 'ssd' ? null : metric.cost };
   const { slotPiece, slotCost, slotRot } = s.method === 'greedy'
     ? solveGreedy(As, Bk, g.n, d, centerOrder(g), opts)
     : solveOptimal(As, Bk, g.n, d, opts);
@@ -157,10 +162,9 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
   onProgress('assembling');
   const pieces = buildPieces(g, slotPiece, slotCost, slotRot);
   // error per piece: RMS difference per thumbnail value, in 0-255 (RGB) or ΔE (Lab)
-  const scale = s.compare === 'rgb' ? 255 : UNIT_LAB_DE;
   let total = 0, moved = 0, turned = 0;
   for (const p of pieces) {
-    p.error = Math.sqrt(p.cost / d) * scale;
+    p.error = metric.error(p.cost);
     total += p.cost;
     if (p.src.x !== p.dst.x || p.src.y !== p.dst.y) moved++;
     if (p.rot) turned++;
@@ -196,7 +200,7 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
     stats: {
       totalCost: total,
       meanError: pieces.reduce((a, p) => a + p.error, 0) / g.n,
-      errorUnit: { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
+      errorUnit: metric.unit || { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
       moved,
       turned,
       turns,
@@ -222,10 +226,8 @@ function finishQuadtree(srcWork, tgtWork, matchSrc, g, fit, s, timing, lap, onPr
   const { pieces, classes } = matchQuadtree(matchSrc, tgtWork, rects, g.W, g.H, s, { onProgress });
   lap('assign');
   onProgress('assembling');
-  const scale = s.compare === 'rgb' ? 255 : UNIT_LAB_DE;
   let moved = 0, turned = 0;
   for (const p of pieces) {
-    p.error = Math.sqrt(p.cost / p.d) * scale;
     if (p.src.x !== p.dst.x || p.src.y !== p.dst.y) moved++;
     if (p.rot) turned++;
   }
@@ -243,7 +245,7 @@ function finishQuadtree(srcWork, tgtWork, matchSrc, g, fit, s, timing, lap, onPr
     classes,
     stats: {
       meanError: pieces.reduce((a, p) => a + p.error, 0) / pieces.length,
-      errorUnit: { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
+      errorUnit: s.metric === 'ssim' ? '1−SSIM' : { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
       moved, turned,
       turns: allowedTurns(s.rotation, 2, 2).turns,
     },

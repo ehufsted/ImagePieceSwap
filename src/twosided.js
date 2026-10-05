@@ -36,6 +36,7 @@ import { recolor } from './core/paletteSwap.js';
 import { hungarian, ssd } from './core/assign.js';
 import { allowedTurns, turnThumbs, turnPoint, TURN_NAMES } from './core/turn.js';
 import { maskSet, eachPixel, fits, tabTurns } from './core/tabs.js';
+import { metricFor } from './core/metric.js';
 
 export const TWOSIDED_DEFAULTS = { balance: 0.5 };
 
@@ -53,7 +54,8 @@ const origin = (i, g) => ({ c: i % g.cols, r: Math.floor(i / g.cols), x: (i % g.
  * @param {Float32Array[]} AmT, BmT  thumbnails compared against them (maybe recolored), one array per turn
  * @returns {{C: Float64Array, Q: Uint8Array}}  C[a*n + b], Q the turn
  */
-export function pairCosts(A, B, AmT, BmT, g, d, turns, balance = 0.5, allowed = null) {
+export function pairCosts(A, B, AmT, BmT, g, d, turns, balance = 0.5, allowed = null, cost = null) {
+  const D = cost || ((x, i, y, j) => ssd(x, i, y, j, d));
   const n = g.n, wA = 1 - balance, wB = balance;
   const C = new Float64Array(n * n), Q = new Uint8Array(n * n);
   let max = 0;
@@ -64,7 +66,7 @@ export function pairCosts(A, B, AmT, BmT, g, d, turns, balance = 0.5, allowed = 
       let best = Infinity, bq = 0;
       turns.forEach((q, t) => {
         if (allowed && !allowed(a, b, q)) return;
-        const c = wA * ssd(BmT[t], b, A, ma, d) + wB * ssd(AmT[t], a, B, mb, d);
+        const c = wA * D(BmT[t], b, A, ma) + wB * D(AmT[t], a, B, mb);
         if (c < best) { best = c; bq = q; }
       });
       C[a * n + b] = best; Q[a * n + b] = bq;
@@ -110,13 +112,14 @@ export function finishTwoSided(srcWork, tgtWork, matchA, g, fit, s, timing, lap,
   // with tabs, in arrangement 2 (seen from the front) piece a sits in slot m(b) turned q: its shape must fit there
   const allowed = tabbed ? (a, b, q) => fits(a, mirrorSlot(b, g), q, g) : null;
   // turn as triples, then reduce to lightness if asked
-  const A = keepL(conv(tA.data)), B = keepL(conv(tB.data));
+  const metric = metricFor(s.metric, { kx, ky, C: lum ? 1 : 3, d, scale: s.compare === 'rgb' ? 255 : UNIT_LAB_DE });
+  const A = metric.prep(keepL(conv(tA.data))), B = metric.prep(keepL(conv(tB.data)));
   const AmRaw = conv(tAm.data), BmRaw = conv(tBm.data);
   const balance = Math.min(1, Math.max(0, (s.twoSided || {}).balance ?? 0.5));
   // turned as triples, then (for lightness) reduced to L
-  const AmT = turns.map((q) => keepL(turnThumbs(AmRaw, g.n, kx, ky, q)));
-  const BmT = turns.map((q) => keepL(turnThumbs(BmRaw, g.n, kx, ky, q)));
-  const { C, Q } = pairCosts(A, B, AmT, BmT, g, d, turns, balance, allowed);
+  const AmT = turns.map((q) => metric.prep(keepL(turnThumbs(AmRaw, g.n, kx, ky, q))));
+  const BmT = turns.map((q) => metric.prep(keepL(turnThumbs(BmRaw, g.n, kx, ky, q))));
+  const { C, Q } = pairCosts(A, B, AmT, BmT, g, d, turns, balance, allowed, metric.cost);
   lap('compare');
   onProgress('pairing fronts and backs');
   const colRow = hungarian(C, g.n, (done, n) => onProgress(`pairing ${done}/${n}`));   // colRow[b] = a
@@ -124,7 +127,6 @@ export function finishTwoSided(srcWork, tgtWork, matchA, g, fit, s, timing, lap,
 
   onProgress('assembling both sides');
   const Ap = makeRaster(g.W, g.H), Bp = makeRaster(g.W, g.H);
-  const scale = s.compare === 'rgb' ? 255 : UNIT_LAB_DE;
   const pieces = new Array(g.n);
   let turned = 0, eA = 0, eB = 0;
   const masks = tabbed ? maskSet(tabStyle, g, (s.tabs || {}).size || 1) : null;
@@ -145,7 +147,7 @@ export function finishTwoSided(srcWork, tgtWork, matchA, g, fit, s, timing, lap,
       placeTile(srcWork, Bp, g, a, mb, q);   // B' = the fronts, seen from in front in arrangement 2
     }
     const t = turns.indexOf(q);
-    const errA = Math.sqrt(ssd(BmT[t], b, A, ma, d) / d) * scale, errB = Math.sqrt(ssd(AmT[t], a, B, mb, d) / d) * scale;
+    const errA = metric.error(metric.cost(BmT[t], b, A, ma)), errB = metric.error(metric.cost(AmT[t], a, B, mb));
     eA += errA; eB += errB;
     if (q) turned++;
     pieces[a] = {
@@ -175,7 +177,7 @@ export function finishTwoSided(srcWork, tgtWork, matchA, g, fit, s, timing, lap,
       meanError: (eA + eB) / (2 * g.n),
       errorA: eA / g.n,
       errorB: eB / g.n,
-      errorUnit: { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
+      errorUnit: metric.unit || { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
       moved: g.n,
       turned,
       turns,

@@ -27,6 +27,9 @@
 // turned q only if it returns true (tabbed pieces: a border piece only fits a
 // slot with the same flat sides). A pair with no allowed turn costs more than any
 // whole assignment, like forbidSame.
+//
+// `cost(a, i, b, j)`, when given, replaces the SSD (core/metric.js: SSIM); the
+// thumbnails are then whatever that measure prepared.
 
 /** Squared distance between row i of A and row j of B (rows of d values). */
 export function ssd(A, i, B, j, d) {
@@ -36,27 +39,27 @@ export function ssd(A, i, B, j, d) {
   return s;
 }
 
-const orientations = (A) => (ArrayBuffer.isView(A) ? [{ q: 0, data: A }] : A);
+const orientations = (A) => (ArrayBuffer.isView(A) || (A && A.mean) ? [{ q: 0, data: A }] : A);
 
 /** Piece i in slot j at its best allowed orientation: [cost, q] ([Infinity, 0] if none). Ties keep the earlier orientation. */
-function best(As, i, B, j, d, allowed = null) {
+function best(As, i, B, j, d, allowed = null, cost = null) {
   let c = Infinity, q = 0;
   for (const o of As) {
     if (allowed && !allowed(i, j, o.q)) continue;
-    const e = ssd(o.data, i, B, j, d);
+    const e = cost ? cost(o.data, i, B, j) : ssd(o.data, i, B, j, d);
     if (e < c) { c = e; q = o.q; }
   }
   return [c, q];
 }
 
 /** C[i*n + j]: piece i in slot j, at its best orientation. Forbidden entries cost more than any whole assignment. */
-export function costMatrix(A, B, n, d, { forbidSame = false, allowed = null } = {}) {
+export function costMatrix(A, B, n, d, { forbidSame = false, allowed = null, cost = null } = {}) {
   const As = orientations(A);
   const C = new Float32Array(n * n);
   let max = 0;
   for (let i = 0; i < n; i++) {
     for (let j = 0; j < n; j++) {
-      const c = best(As, i, B, j, d, allowed)[0];
+      const c = best(As, i, B, j, d, allowed, cost)[0];
       C[i * n + j] = c;
       if (c > max && c < Infinity) max = c;
     }
@@ -108,17 +111,17 @@ export function hungarian(C, n, onProgress = null) {
 }
 
 /** The least-total-error assignment. Returns {slotPiece, slotCost, slotRot}. */
-export function solveOptimal(A, B, n, d, { forbidSame = false, onProgress = null, allowed = null } = {}) {
+export function solveOptimal(A, B, n, d, { forbidSame = false, onProgress = null, allowed = null, cost = null } = {}) {
   const As = orientations(A);
-  const C = costMatrix(As, B, n, d, { forbidSame, allowed });
+  const C = costMatrix(As, B, n, d, { forbidSame, allowed, cost });
   const slotPiece = hungarian(C, n, onProgress);
   const slotCost = new Float64Array(n), slotRot = new Uint8Array(n);
-  for (let j = 0; j < n; j++) [slotCost[j], slotRot[j]] = best(As, slotPiece[j], B, j, d, allowed);
+  for (let j = 0; j < n; j++) [slotCost[j], slotRot[j]] = best(As, slotPiece[j], B, j, d, allowed, cost);
   return { slotPiece, slotCost, slotRot };
 }
 
 /** Slots in `order`, each taking the best unused piece. Returns {slotPiece, slotCost, slotRot}. */
-export function solveGreedy(A, B, n, d, order, { forbidSame = false, onProgress = null, allowed = null } = {}) {
+export function solveGreedy(A, B, n, d, order, { forbidSame = false, onProgress = null, allowed = null, cost = null } = {}) {
   const As = orientations(A);
   const slotPiece = new Int32Array(n).fill(-1);
   const slotCost = new Float64Array(n), slotRot = new Uint8Array(n);
@@ -131,23 +134,23 @@ export function solveGreedy(A, B, n, d, order, { forbidSame = false, onProgress 
     for (let k = 0; k < nFree; k++) {
       const i = free[k];
       if (forbidSame && i === j && n > 1) continue;
-      const [c, q] = best(As, i, B, j, d, allowed);
+      const [c, q] = best(As, i, B, j, d, allowed, cost);
       if (c < pickC) { pickC = c; pick = i; pickK = k; pickQ = q; }
     }
     if (pick < 0) { // only the slot's own piece is left: take it from a filled slot instead
-      pick = free[0]; pickK = 0; [pickC, pickQ] = best(As, pick, B, j, d, allowed);
+      pick = free[0]; pickK = 0; [pickC, pickQ] = best(As, pick, B, j, d, allowed, cost);
       if (forbidSame && n > 1) {
         // trade with a filled slot that both pieces fit (any, without a constraint)
         let other = order[0];
         if (allowed) {
           for (let u = 0; u < t; u++) {
             const o = order[u], mv = slotPiece[o];
-            if (mv !== j && best(As, pick, B, o, d, allowed)[0] < Infinity && best(As, mv, B, j, d, allowed)[0] < Infinity) { other = o; break; }
+            if (mv !== j && best(As, pick, B, o, d, allowed, cost)[0] < Infinity && best(As, mv, B, j, d, allowed, cost)[0] < Infinity) { other = o; break; }
           }
         }
         const moved = slotPiece[other];
-        slotPiece[other] = pick; [slotCost[other], slotRot[other]] = best(As, pick, B, other, d, allowed);
-        pick = moved; [pickC, pickQ] = best(As, moved, B, j, d, allowed);
+        slotPiece[other] = pick; [slotCost[other], slotRot[other]] = best(As, pick, B, other, d, allowed, cost);
+        pick = moved; [pickC, pickQ] = best(As, moved, B, j, d, allowed, cost);
       }
     }
     slotPiece[j] = pick; slotCost[j] = pickC; slotRot[j] = pickQ;

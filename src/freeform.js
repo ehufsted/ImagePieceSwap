@@ -40,6 +40,7 @@ import { segment, upsampleLabels, enforceMinWidth } from './core/segment.js';
 import { angles, regionInfo, buildKernel, Placer, blur2, SlabSearch } from './core/slab.js';
 import { edt } from './core/edt.js';
 import { traceLoops, simplifyLoop } from './core/contour.js';
+import { pieceSSIMCost } from './core/metric.js';
 
 export const FREEFORM_DEFAULTS = {
   pieces: 60,
@@ -255,10 +256,19 @@ export function* freeformSteps(srcRGBA, tgtRGBA, s, onProgress = () => {}) {
     yield* pushUsed();
   }
 
-  /** Candidates for piece L against the current used maps (refined to search resolution). */
+  /**
+   * Candidates for piece L against the current used maps (refined to search
+   * resolution). With SSIM, the FFT's SSD ranking only shortlists (twice as
+   * many), and SSIM, computed directly, chooses: score becomes 1 - SSIM.
+   */
+  const ssim = s.metric === 'ssim';
   function* candidates(L, kk, keepN) {
-    const fft = yield { type: 'search', kernels: placer.coarse ? kk.cks : kk.ks, keep: placer.fftKeep(keepN) };
-    return placer.refine(kk.ks, fft, keepN);
+    const want = ssim ? 2 * keepN : keepN;
+    const fft = yield { type: 'search', kernels: placer.coarse ? kk.cks : kk.ks, keep: placer.fftKeep(want) };
+    const cands = placer.refine(kk.ks, fft, want);
+    if (!ssim) return cands;
+    for (const c of cands) { c.ssd = c.score; c.score = pieceSSIMCost(Sc.d, C, sw, kk.ks[c.k], c.ux, c.uy); }
+    return cands.sort((a, b) => a.score - b.score || a.k - b.k || a.uy - b.uy || a.ux - b.ux).slice(0, keepN);
   }
 
   /** The first candidate that passes the full-resolution check, or null. */
@@ -377,7 +387,7 @@ export function* freeformSteps(srcRGBA, tgtRGBA, s, onProgress = () => {}) {
       Object.assign(piece, {
         u: [pl.P.ux, pl.P.uy], theta: pl.P.theta,
         turnDeg: Math.round((((pl.P.theta * 180) / Math.PI) % 360 + 360) % 360 * 1000) / 1000,
-        cost: pl.score, error: Math.sqrt(pl.score / C) * scale,
+        cost: pl.score, error: ssim ? pl.score : Math.sqrt(pl.score / C) * scale,
       });
     }
     pieces.push(piece);
@@ -426,7 +436,7 @@ export function* freeformSteps(srcRGBA, tgtRGBA, s, onProgress = () => {}) {
     owner,
     stats: {
       meanError: pieces.reduce((a, p) => a + p.error, 0) / Math.max(1, placedN),
-      errorUnit: { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
+      errorUnit: ssim ? '1−SSIM' : { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
       placed: placedN,
       turned: pieces.filter((p) => p.placed && p.turnDeg !== 0).length,
       sourceUsed: usedPx / (SW * SH),

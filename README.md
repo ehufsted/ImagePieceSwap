@@ -96,6 +96,11 @@ browsers block its ES modules. Any static server works.
   - *Compare detail* is how many samples across each piece are compared:
     1 compares mean colors only.
   - Pieces are compared in RGB, Lab, or *lightness only* (Lab's L).
+  - *Measure*: the summed squared difference, or *SSIM* (structural
+    similarity: local brightness, contrast and pattern), averaged over 4×4
+    windows of the compare thumbnails. SSIM keeps more pattern but cares
+    less about exact tone. Freeform shortlists places by the difference, then
+    chooses among them by SSIM.
     Lightness ignores color entirely, so pieces are placed by tone alone;
     this helps most when the two images' colors have little in common.
   - *Rotation* lets each piece turn to fit its slot better: off, 180° only,

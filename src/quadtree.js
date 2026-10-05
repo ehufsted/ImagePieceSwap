@@ -18,6 +18,8 @@ import { resampleRect } from './core/raster.js';
 import { toSpace } from './core/color.js';
 import { solveGreedy, solveOptimal } from './core/assign.js';
 import { allowedTurns, turnThumbs, TURN_NAMES } from './core/turn.js';
+import { metricFor } from './core/metric.js';
+import { UNIT_LAB_DE } from './core/color.js';
 
 export const QUAD_DEFAULTS = { cols: 8, levels: 3, pieces: 200 };
 
@@ -138,11 +140,14 @@ export function matchQuadtree(srcMatch, tgt, rects, W, H, s, { onProgress = () =
     const A = conv(rectThumbs(srcMatch, R, k)), B = conv(rectThumbs(tgt, R, k));
     const keepL = (data) => (lum ? Float32Array.from({ length: data.length / 3 }, (_, i) => data[3 * i]) : data);
     const { turns } = allowedTurns(s.rotation, size, size);
-    const As = turns.map((q) => ({ q, data: keepL(turnThumbs(A, R.length, k, k, q)) }));
-    const Bk = keepL(B), d = lum ? k * k : k * k * 3;
+    const d = lum ? k * k : k * k * 3;
+    const metric = metricFor(s.metric, { kx: k, ky: k, C: lum ? 1 : 3, d, scale: s.compare === 'rgb' ? 255 : UNIT_LAB_DE });
+    const As = turns.map((q) => ({ q, data: metric.prep(keepL(turnThumbs(A, R.length, k, k, q))) }));
+    const Bk = metric.prep(keepL(B));
     const r2 = (r) => (r.x + r.s / 2 - W / 2) ** 2 + (r.y + r.s / 2 - H / 2) ** 2;
     const order = Int32Array.from(R.map((_, i) => i)).sort((a, b) => r2(R[a]) - r2(R[b]) || a - b);
-    const opts = { forbidSame: !!s.sameImage, onProgress: (done, n) => onProgress(`placing ${size} px pieces ${done}/${n}`) };
+    const opts = { forbidSame: !!s.sameImage, onProgress: (done, n) => onProgress(`placing ${size} px pieces ${done}/${n}`),
+      cost: metric.kind === 'ssd' ? null : metric.cost };
     const { slotPiece, slotCost, slotRot } = s.method === 'greedy'
       ? solveGreedy(As, Bk, R.length, d, order, opts)
       : solveOptimal(As, Bk, R.length, d, opts);
@@ -153,7 +158,7 @@ export function matchQuadtree(srcMatch, tgt, rects, W, H, s, { onProgress = () =
         id: i, label: i + 1, level: from.level,
         src: { x: from.x, y: from.y }, dst: { x: to.x, y: to.y },
         w: size, h: size, outline: [[0, 0], [size, 0], [size, size], [0, size]],
-        rot, transform: TURN_NAMES[rot], cost: slotCost[j], d,
+        rot, transform: TURN_NAMES[rot], cost: slotCost[j], d, error: metric.error(slotCost[j]),
       };
     }
     classes.push({ size, count: R.length, turns: turns.length });
