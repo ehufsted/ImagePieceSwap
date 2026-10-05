@@ -210,7 +210,7 @@ const FF = S.freeform;
 bindRange('ffPieces', (v) => v, (v) => { FF.pieces = v; });
 bindRange('ffFollow', (v) => `${v}%`, (v) => { FF.follow = v / 100; });
 bindRange('ffSmooth', (v) => v.toFixed(2), (v) => { FF.smooth = v; });
-bindRange('ffScale', (v) => `${v.toFixed(1)}×`, (v) => { FF.sourceScale = v; });
+bindRange('ffScale', (v) => `${v.toFixed(1)}×`, (v) => { FF.sourceScale = v; });   // × the result's area
 $('ffAngle').addEventListener('change', (e) => {
   FF.angleStep = Math.max(0, Math.min(180, +e.target.value || 0)); e.target.value = FF.angleStep; updateNotes(); scheduleRun();
 });

@@ -36,11 +36,13 @@ export function run() {
 
   const tgt = pictureRGBA(160, 100), src = noiseRGBA(200, 150, 7);
   const base = { layout: 'freeform', outWidth: 240, printMm: 240, colorMatch: { mode: 'off' },
-    freeform: { pieces: 16, searchWidth: 60, sourceScale: 2.5, angleStep: 90, follow: 0.5, smooth: 1 }, kerf: 0 };
+    freeform: { pieces: 16, searchWidth: 60, sourceScale: 6.25, angleStep: 90, follow: 0.5, smooth: 1 }, kerf: 0 };
   const out = runPipeline(src, tgt, base);
   const { W, H, n, f } = out.grid;
-  check('sizes: output = f x work, source = scale x target at the same pixel scale',
-    W === 60 * f && f === 4 && out.source.W === 150 * f, `${W}x${H}, source ${out.source.W}x${out.source.H}, f ${f}`);
+  const areaRatio = (out.source.W * out.source.H) / (W * H);
+  check('sizes: output = f x work; the source has 6.25x the target\'s area (within rounding), in its own shape',
+    W === 60 * f && f === 4 && Math.abs(areaRatio / 6.25 - 1) < 0.02 && Math.abs(out.source.W / out.source.H - 4 / 3) < 0.02,
+    `${W}x${H}, source ${out.source.W}x${out.source.H} (${areaRatio.toFixed(2)}x the area), f ${f}`);
   check('every piece placed', out.stats.placed === n, `${out.stats.placed}/${n}, ${out.stats.candidatesTried} candidates tried`);
   let oneRegion = true;
   for (let L = 0; L < n; L++) {
@@ -79,7 +81,7 @@ export function run() {
     (sSvg.match(/<text /g) || []).length === out.stats.placed &&
     turnedLabels === out.stats.turned, `${turnedLabels} turned numbers`);
   check('cut sheet printed at the same scale: source width / result width in mm = source px / result px',
-    sSvg.includes(`width="${600}mm"`) && lSvg.includes('width="240mm"'));
+    sSvg.includes(`width="${(240 * out.source.W) / W}mm"`) && lSvg.includes('width="240mm"'));
   check('layout: every piece outlined and numbered upright', (lSvg.match(/<text /g) || []).length === n && !/rotate\(/.test(lSvg));
   const csv = freeformCSV(out, 240).trim().split('\n');
   check('CSV: a row per piece with source position, turn and destination in mm', csv.length === n + 1 &&
@@ -137,6 +139,6 @@ export function run() {
     const p = 4 * (Math.floor(y / 2) * 160 + Math.floor(x / 2));
     return [pic.data[p], pic.data[p + 1], pic.data[p + 2]];
   });
-  const self = runPipeline(big, pic, { ...base, freeform: { ...base.freeform, sourceScale: 2, angleStep: 0 } });
+  const self = runPipeline(big, pic, { ...base, freeform: { ...base.freeform, sourceScale: 4, angleStep: 0 } });
   check('no turning (step 0): no piece turned', self.stats.turned === 0 && self.stats.angles === 1);
 }

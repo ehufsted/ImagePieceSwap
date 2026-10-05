@@ -1,9 +1,12 @@
 // Freeform pieces cut from an oversized source (unevenPatchesWithRotation.m).
 //
 //   sizes     a work resolution for the search (target `searchWidth` px wide)
-//             and f, the whole-number factor up to the output. The source is
-//             `sourceScale` times the target's width at the SAME pixel scale,
-//             so pieces are cut at the size they are placed.
+//             and f, the whole-number factor up to the output. The source has
+//             `sourceScale` times the target's AREA (keeping its own shape), at
+//             the SAME pixel scale, so pieces are cut at the size they are
+//             placed. By area, not width: a tall source scaled by width got far
+//             more material than a wide one (7.6x the area for the Mona Lisa
+//             under Starry Night at "2x").
 //   segment   the target split into pieces (core/segment.js), made at least
 //             the minimum width everywhere, numbered from the middle out, which
 //             is also the order they are placed in
@@ -43,7 +46,7 @@ export const FREEFORM_DEFAULTS = {
   follow: 0.5,        // 0 compact, 1 follows the target's edges
   smooth: 1,          // outline smoothing, work pixels
   searchWidth: 120,   // work resolution of the search, target pixels across
-  sourceScale: 2,     // source width / target width, at the same pixel scale
+  sourceScale: 4,     // source area / target area, at the same pixel scale
   angleStep: 15,      // degrees; 0 = no turning
   minWidth: 0,        // mm at the print width: no part of a piece narrower (0 = off)
   refine: 0,          // improvement passes: lift the worst pieces into better spots
@@ -54,7 +57,7 @@ export function freeformSizes(tgtW, tgtH, srcW, srcH, s) {
   const F = { ...FREEFORM_DEFAULTS, ...(s.freeform || {}) };
   const f = Math.max(1, Math.round(s.outWidth / F.searchWidth));
   const w = Math.max(8, Math.round(s.outWidth / f)), h = Math.max(8, Math.round((w * tgtH) / tgtW));
-  const sw = Math.max(w + 2, Math.round(F.sourceScale * w)), sh = Math.max(8, Math.round((sw * srcH) / srcW));
+  const sw = Math.max(8, Math.round(Math.sqrt((F.sourceScale * w * h * srcW) / srcH))), sh = Math.max(8, Math.round((sw * srcH) / srcW));
   return { F, f, w, h, W: w * f, H: h * f, sw, sh, SW: sw * f, SH: sh * f };
 }
 

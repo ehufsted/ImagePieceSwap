@@ -72,7 +72,7 @@ export function run() {
 
   // freeform: turned numbers come out with the flipped (negated) angle
   const ff = runPipeline(noiseRGBA(200, 150, 7), tgt, { layout: 'freeform', outWidth: 240, printMm: 240, colorMatch: { mode: 'off' },
-    freeform: { pieces: 12, searchWidth: 60, sourceScale: 2.5, angleStep: 90 } });
+    freeform: { pieces: 12, searchWidth: 60, sourceScale: 6.25, angleStep: 90 } });
   const sf = buildCutSheet(ff, { widthMm: 240 });
   const df = parseDXF(cutSheetDXF(sf));
   const ft = df.entities.filter((e) => e.type === 'TEXT');

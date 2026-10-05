@@ -35,8 +35,8 @@ browsers block its ES modules. Any static server works.
     The target is split into irregular pieces along its own edges, and each
     piece is cut from wherever it fits best in the source, at any multiple of
     the *Angle step* (0 means no turning). No source is used twice, so the
-    source must be larger than the result: *Source size* is its width as a
-    multiple of the result's, at the same scale.
+    source must be larger than the result: *Source size* is its area as a
+    multiple of the result's, at the same scale (it keeps its own shape).
     - *Pieces* sets roughly how many.
     - *Follow edges* sets how closely piece borders track the target's edges
       (0 gives compact blobs).
@@ -51,7 +51,7 @@ browsers block its ES modules. Any static server works.
     - *Improve* (off by default) lifts the worst-fitting pieces into their best
       spots and places whatever was in the way again, keeping a move only if
       it helps. It matters when the source is tight: 2.3% lower total
-      difference in 2 passes with the source 1.3× the result, but 0.6% at 2×.
+      difference in 2 passes with a source 3.2× the result's area, but 0.6% at 7.6×.
     - The cut sheet prints at the same scale as the layout, with each number
       turned with its piece. Turn the piece until its number is upright, and
       it fits the layout.
