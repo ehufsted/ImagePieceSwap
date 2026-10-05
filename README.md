@@ -67,6 +67,18 @@ browsers block its ES modules. Any static server works.
       turning the page over left to right. The *Layout* is the solution for
       B: where each numbered piece goes, back up.
     - Views: A, B, A′, B′, and all four side by side.
+- **Tabs** (Grid and Two-sided) cut the pieces as jigsaw pieces that still
+  fit every slot of their kind: every inner piece is the same shape, and the
+  border stays straight, so edge and corner pieces go only where their flat
+  sides fit. Two styles:
+  - *Classic*: one knob a side, all pointing right or down. Pieces cannot
+    turn.
+  - *Twin*: each side carries a knob and a socket, which keeps every piece
+    the same shape even turned a quarter, so turning works.
+
+  Knobs carry the picture beyond the piece's square, and the result is
+  assembled from the true shapes. Tabbed pieces interlock, so the cut sheet is
+  cut on shared curves rather than spaced for the kerf.
 - **Grid.** Choose the number of columns. Pieces are square, or untick *Square
   pieces* to set the rows too and get rectangles. Every piece is the same size,
   so any piece fits any slot. *Output width* is the result's size in pixels.

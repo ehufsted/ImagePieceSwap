@@ -20,13 +20,33 @@
 //             and their cut loops are already k/2 outside them (freeform.js)
 // With k = 0 the grid and quadtree sheets are the source as it is, cut on the
 // pieces' own edges.
+//
+// TABS (core/tabs.js). Tabbed pieces interlock, so they cannot be spaced apart:
+// the sheet is the source as it is, cut along each inner edge's curve (open
+// polylines, `paths`) and the frame. The kerf then makes the pieces a little
+// loose, as on any laser-cut puzzle.
 
-/** @returns {{W, H, pxPerMm, images, lines, loops, labels}} */
-export function buildCutSheet(out, { widthMm = 200, kerfMm = 0, labels = true } = {}) {
+import { tabbedCuts } from './tabs.js';
+
+/** @returns {{W, H, pxPerMm, images, lines, loops, paths, labels}} */
+export function buildCutSheet(out, { widthMm = 200, kerfMm = 0, labels = true, tabs = null } = {}) {
   const pxPerMm = out.grid.W / widthMm;
-  if (out.mode === 'freeform') return freeformSheet(out, pxPerMm, labels);
+  if (out.mode === 'freeform') return { paths: [], ...freeformSheet(out, pxPerMm, labels) };
   const k = Math.max(0, kerfMm) * pxPerMm;
-  return out.mode === 'quadtree' ? quadSheet(out, pxPerMm, k, labels) : gridSheet(out, pxPerMm, k, labels);
+  if (out.mode === 'quadtree') return { paths: [], ...quadSheet(out, pxPerMm, k, labels) };
+  const t = tabs || (out.settings && out.settings.tabs);
+  if (t && t.style && t.style !== 'off') return tabbedSheet(out, pxPerMm, t, labels, false);
+  return { paths: [], ...gridSheet(out, pxPerMm, k, labels) };
+}
+
+/** A tabbed grid: the image as it is, cut on each inner edge's curve and the frame. */
+function tabbedSheet(out, pxPerMm, tabs, withLabels, mirror) {
+  const g = out.grid;
+  const paths = tabbedCuts(tabs.style, g, tabs.size || 1, mirror);
+  const frame = { xs: [0, g.W, g.W, 0], ys: [0, 0, g.H, g.H] };
+  const size = 0.32 * Math.min(g.tw, g.th);
+  const labels = withLabels ? out.pieces.map((p) => label(p.src.x + g.tw / 2, p.src.y + g.th / 2, p.label, size)) : [];
+  return { W: g.W, H: g.H, pxPerMm, images: [{ dx: 0, dy: 0, clip: null }], lines: [], loops: [frame], paths, labels };
 }
 
 const label = (x, y, text, size, deg = 0) => ({ x, y, text: String(text), size, deg });
@@ -103,8 +123,10 @@ function freeformSheet(out, pxPerMm, withLabels) {
  * so A' laid out like this, printed on the reverse and turned over left to right,
  * puts every piece's back exactly behind its front.
  */
-export function buildBackSheet(out, { widthMm = 200, kerfMm = 0 } = {}) {
+export function buildBackSheet(out, { widthMm = 200, kerfMm = 0, tabs = null } = {}) {
   const pxPerMm = out.grid.W / widthMm;
-  const sheet = gridSheet(out, pxPerMm, Math.max(0, kerfMm) * pxPerMm, false);
-  return { ...sheet, lines: [], loops: [] };
+  const t = tabs || (out.settings && out.settings.tabs);
+  const k = t && t.style && t.style !== 'off' ? 0 : Math.max(0, kerfMm) * pxPerMm;   // tabbed pieces are not spaced
+  const sheet = gridSheet(out, pxPerMm, k, false);
+  return { ...sheet, lines: [], loops: [], paths: [] };
 }

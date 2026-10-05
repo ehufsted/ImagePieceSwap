@@ -18,6 +18,7 @@ import * as freeform from './freeform.js';
 import * as quadtree from './quadtree.js';
 import * as cutsheet from './cutsheet.js';
 import * as twosided from './twosided.js';
+import * as tabs from './tabs.js';
 
 export const SECTIONS = [
   ['core.color', color],
@@ -36,6 +37,7 @@ export const SECTIONS = [
   ['quadtree', quadtree],
   ['cutsheet', cutsheet],
   ['twosided', twosided],
+  ['tabs', tabs],
 ];
 
 /** Headless: run every section (or those named) synchronously. */

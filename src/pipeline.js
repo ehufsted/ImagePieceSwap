@@ -13,7 +13,7 @@
 // Same-image mode: the target is the source itself (same crop), and no piece may
 // stay in its own slot.
 
-import { fromRGBA, toRGBA, rotate90ccw, resampleRect } from './core/raster.js';
+import { fromRGBA, toRGBA, rotate90ccw, resampleRect, makeRaster } from './core/raster.js';
 import { gridFor, fitSource, thumbnails, centerOrder } from './core/grid.js';
 import { toSpace, UNIT_LAB_DE } from './core/color.js';
 import { recolor } from './core/paletteSwap.js';
@@ -23,6 +23,7 @@ import { allowedTurns, turnThumbs } from './core/turn.js';
 import { runFreeform, runFreeformAsync, FREEFORM_DEFAULTS } from './freeform.js';
 import { quadSplit, matchQuadtree, QUAD_DEFAULTS } from './quadtree.js';
 import { finishTwoSided, TWOSIDED_DEFAULTS } from './twosided.js';
+import { maskSet, eachPixel, fits, tabTurns } from './core/tabs.js';
 import { assemble } from './core/assemble.js';
 
 export const DEFAULTS = {
@@ -44,6 +45,7 @@ export const DEFAULTS = {
   compare: 'rgb',        // 'rgb' | 'lab' | 'lum' (L alone)
   // photomosaicFn's default paletteSwapParams = {2, 'rgb'}; mode 'off' | 'meanstd' | 'hist' | 'mkl' | 'palette'
   colorMatch: { mode: 'hist', space: 'rgb', lightnessOnly: false, strength: 1 },
+  tabs: { style: 'off', size: 1 },  // jigsaw tabs on grid and two-sided pieces: 'off' | 'classic' | 'twin'
   rotation: 'none',      // 'none' | '180' | '90' (quarter turns: square pieces only)
   sameImage: false,
 };
@@ -67,7 +69,8 @@ export function withDefaults(settings = {}) {
     colorMatch: { ...DEFAULTS.colorMatch, ...(settings.colorMatch || {}) },
     freeform: { ...DEFAULTS.freeform, ...(settings.freeform || {}) },
     quad: { ...DEFAULTS.quad, ...(settings.quad || {}) },
-    twoSided: { ...DEFAULTS.twoSided, ...(settings.twoSided || {}) } };
+    twoSided: { ...DEFAULTS.twoSided, ...(settings.twoSided || {}) },
+    tabs: { ...DEFAULTS.tabs, ...(settings.tabs || {}) } };
 }
 
 /**
@@ -134,7 +137,9 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
   const lum = s.compare === 'lum';
   const Ad = s.compare === 'rgb' ? A.data : toSpace(A.data, 'lab');
   const Bd = s.compare === 'rgb' ? B.data : toSpace(B.data, 'lab');
-  const { turns, limited } = allowedTurns(s.rotation, g.tw, g.th);
+  const allowedT = allowedTurns(s.rotation, g.tw, g.th), limited = allowedT.limited;
+  const tabbed = s.tabs.style !== 'off';
+  const turns = tabbed ? tabTurns(s.tabs.style, allowedT.turns) : allowedT.turns;
   // turned as triples, then (for lightness) reduced to L
   const keep = (data) => (lum ? lightness(data) : data);
   const As = turns.map((q) => ({ q, data: keep(turnThumbs(Ad, g.n, A.kx, A.ky, q)) }));
@@ -142,7 +147,8 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
   lap('thumbnails');
 
   const progress = (done, n) => onProgress(`placing pieces ${done}/${n}`);
-  const opts = { forbidSame: same, onProgress: progress };
+  // tabbed pieces only go where their shape fits (a border piece needs a slot with the same flat sides)
+  const opts = { forbidSame: same, onProgress: progress, allowed: tabbed ? (i, j, q) => fits(i, j, q, g) : null };
   const { slotPiece, slotCost, slotRot } = s.method === 'greedy'
     ? solveGreedy(As, Bk, g.n, d, centerOrder(g), opts)
     : solveOptimal(As, Bk, g.n, d, opts);
@@ -159,10 +165,25 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
     if (p.src.x !== p.dst.x || p.src.y !== p.dst.y) moved++;
     if (p.rot) turned++;
   }
-  const result = assemble(srcWork, g, pieces);
+  let result;
+  if (tabbed) {
+    // every piece with its own shape: its knobs carry the source beyond its square
+    result = makeRaster(g.W, g.H);
+    const masks = maskSet(s.tabs.style, g, s.tabs.size);
+    for (const p of pieces) {
+      const from = p.id, to = p.dst.r * g.cols + p.dst.c;
+      eachPixel(masks, g, from, to, p.rot, (sx, sy, dx, dy) => {
+        const si = 3 * (sy * g.W + sx), di = 3 * (dy * g.W + dx);
+        result.data[di] = srcWork.data[si]; result.data[di + 1] = srcWork.data[si + 1]; result.data[di + 2] = srcWork.data[si + 2];
+      });
+    }
+  } else {
+    result = assemble(srcWork, g, pieces);
+  }
   lap('assemble');
 
   const notes = [];
+  if (tabbed && s.tabs.style === 'classic' && allowedT.turns.length > 1) notes.push('Classic tabs only fit one way round, so pieces do not turn.');
   if (fit.rotate) notes.push('Source turned a quarter to match the target\'s orientation.');
   if (limited) notes.push('Pieces are not square, so they turn by half turns only.');
   return {

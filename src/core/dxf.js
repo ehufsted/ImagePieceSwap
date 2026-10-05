@@ -53,11 +53,13 @@ export function cutSheetDXF(sheet) {
     s += line('ENGRAVE', ax, ay, bx, by);
   }
   for (const [x1, y1, x2, y2] of sheet.lines) s += line('CUT', x1, y1, x2, y2);
-  for (const l of sheet.loops) {
-    s += pair(0, 'POLYLINE') + pair(8, 'CUT') + pair(66, 1) + pair(70, 1) + pair(10, f(0)) + pair(20, f(0)) + pair(30, f(0));
+  const poly = (l, closed) => {
+    s += pair(0, 'POLYLINE') + pair(8, 'CUT') + pair(66, 1) + pair(70, closed ? 1 : 0) + pair(10, f(0)) + pair(20, f(0)) + pair(30, f(0));
     l.xs.forEach((x, i) => { s += pair(0, 'VERTEX') + pair(8, 'CUT') + pair(10, f(X(x))) + pair(20, f(Y(l.ys[i]))) + pair(30, f(0)); });
     s += pair(0, 'SEQEND') + pair(8, 'CUT');
-  }
+  };
+  for (const l of sheet.loops) poly(l, true);
+  for (const l of sheet.paths || []) poly(l, false);   // tab curves: open, one per inner edge
   s += pair(0, 'ENDSEC') + pair(0, 'EOF');
   return s;
 }

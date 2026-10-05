@@ -11,6 +11,7 @@ import * as FV from './app/freeview.js';
 import { generateSample } from './app/samples.js';
 import { schedule as animSchedule, drawFrame } from './app/animate.js';
 import { allowedTurns } from './core/turn.js';
+import { maskSet, frameSides, tabbedCuts } from './core/tabs.js';
 
 const $ = (id) => document.getElementById(id);
 const MAX_IN = 1600;          // longest side an input is reduced to on load
@@ -204,6 +205,12 @@ for (const b of $('methodSeg').querySelectorAll('button')) {
 const isFree = () => S.layout === 'freeform';
 const isQuad = () => S.layout === 'quadtree';
 const isTwo = () => S.layout === 'twosided';
+$('tabStyle').addEventListener('change', (e) => {
+  S.tabs.style = e.target.value;
+  $('tabSizeRow').hidden = $('tabNote').hidden = S.tabs.style === 'off';
+  scheduleRun(0);
+});
+bindRange('tabSize', (v) => v.toFixed(2), (v) => { S.tabs.size = v; });
 bindRange('tsBalance', (v) => (v === 50 ? 'even' : v < 50 ? `A′ ${100 - v}%` : `B′ ${v}%`), (v) => { S.twoSided.balance = v / 100; });
 bindRange('qCols', (v) => v, (v) => { S.quad.cols = v; });
 bindRange('qLevels', (v) => v, (v) => { S.quad.levels = v; });
@@ -379,7 +386,10 @@ function onDone(out) {
     bprime: out.images.bprime ? toCanvas(out.images.bprime) : null,
   };
   if (out.mode === 'freeform') state.sprites = FV.buildSprites(out, state.canvases.result);
-  else state.anim.start = animSchedule(out);
+  else {
+    state.anim.start = animSchedule(out);
+    state.sprites = out.mode === 'grid' && tabsOn(out) ? tabSprites(out, state.canvases.source) : null;
+  }
   const recBtn = document.querySelector('#viewSeg [data-view=recolored]');
   recBtn.hidden = !out.images.recolored;
   if (recBtn.hidden && state.view === 'recolored') setView('result');
@@ -412,6 +422,27 @@ function onDone(out) {
   $('fitNote').textContent = out.notes.join(' ');
   render();
   setStatus('ready');
+}
+
+const tabsOn = (out) => out && out.settings && out.settings.tabs && out.settings.tabs.style !== 'off' &&
+  (out.mode === 'grid' || out.mode === 'twosided');
+
+/** Grid with tabs: each piece as its own shape, cut from the source, for the animation. */
+function tabSprites(out, srcCanvas) {
+  const g = out.grid, masks = maskSet(out.settings.tabs.style, g, out.settings.tabs.size);
+  const src = srcCanvas.getContext('2d').getImageData(0, 0, g.W, g.H).data;
+  return out.pieces.map((p) => {
+    const m = masks.get(frameSides(p.id, g)), c = document.createElement('canvas');
+    c.width = masks.W2; c.height = masks.H2;
+    const img = new ImageData(masks.W2, masks.H2);
+    for (let y = 0; y < masks.H2; y++) for (let x = 0; x < masks.W2; x++) {
+      if (!m[y * masks.W2 + x]) continue;
+      const sx = p.src.x + x - masks.M, sy = p.src.y + y - masks.M, s = 4 * (sy * g.W + sx), d = 4 * (y * masks.W2 + x);
+      img.data[d] = src[s]; img.data[d + 1] = src[s + 1]; img.data[d + 2] = src[s + 2]; img.data[d + 3] = 255;
+    }
+    c.getContext('2d').putImageData(img, 0, 0);
+    return { canvas: c, M: masks.M };
+  });
 }
 
 function setStatus(msg, cls = '') {
@@ -477,6 +508,21 @@ function prepare(w, h) {
   ctx.imageSmoothingQuality = 'high';
   state.layout = { scale, w, h };
   return ctx;
+}
+
+/** Tab curves (and the frame) over a g.W x g.H region; `mirror` for a view from behind. */
+function drawTabCuts(ctx, g, tabs, mirror, ox = 0, oy = 0, sx = 1, sy = 1) {
+  const s = state.layout.scale;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(ox, oy, g.W * sx, g.H * sy);
+  for (const l of tabbedCuts(tabs.style, g, tabs.size, mirror)) {
+    l.xs.forEach((x, i) => { const X = ox + x * sx, Y = oy + l.ys[i] * sy; if (i) ctx.lineTo(X, Y); else ctx.moveTo(X, Y); });
+  }
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#000c'; ctx.lineWidth = 2 / s; ctx.stroke();
+  ctx.strokeStyle = '#fffc'; ctx.lineWidth = 1 / s; ctx.stroke();
+  ctx.restore();
 }
 
 /** Grid lines over a g.W x g.H region at (ox, oy), scaled by sx, sy. */
@@ -563,7 +609,10 @@ function overlays(ctx, g, where, ox = 0, oy = 0, sx = 1, sy = 1, numbers = true)
     if (numbers && $('showNumbers').checked) drawSquareNumbers(ctx, out.pieces, where, ox, oy, sx, sy);
     return;
   }
-  if ($('showGrid').checked) drawGrid(ctx, g, ox, oy, sx, sy);
+  if ($('showGrid').checked) {
+    if (tabsOn(out)) drawTabCuts(ctx, g, out.settings.tabs, out.mode === 'twosided' && (where === 'aBack' || where === 'dst'), ox, oy, sx, sy);
+    else drawGrid(ctx, g, ox, oy, sx, sy);
+  }
   if (numbers && out && $('showNumbers').checked) drawNumbers(ctx, g, out.pieces, where, ox, oy, sx, sy);
 }
 
@@ -698,7 +747,7 @@ function render() {
   if (v === 'compare') { drawCompare(); return; }
   const ctx = prepare(g.W, g.H);
   if (v === 'animate') {
-    drawFrame(ctx, state.out, state.anim.start, C.source, C.target, state.anim.t);
+    drawFrame(ctx, state.out, state.anim.start, C.source, C.target, state.anim.t, state.sprites);
     $('animT').value = Math.round(state.anim.t * 1000);
     return;
   }
@@ -814,13 +863,14 @@ function svgs() {
     // the layout is the solution for B: each number where its piece goes, back up, over a faint B
     const pieces = state.out.pieces.map((p) => ({ ...p, rot: 0 }));
     return pieceMapSVGs(state.out.grid, pieces, {
-      widthMm: S.printMm, kerfMm: S.kerf, labels: S.labels,
+      widthMm: S.printMm, kerfMm: S.kerf, labels: S.labels, tabs: state.out.settings.tabs, mirrorLayout: true,
       sourceHref: state.canvases.source.toDataURL('image/png'),
       layoutHref: state.canvases.target.toDataURL('image/png'),
     });
   }
   return pieceMapSVGs(state.out.grid, state.out.pieces, {
     widthMm: S.printMm, kerfMm: S.kerf, labels: S.labels,
+    tabs: state.out.mode === 'grid' ? state.out.settings.tabs : null,
     sourceHref: state.canvases.source.toDataURL('image/png'),
     layoutHref: state.canvases.result.toDataURL('image/png'),
   });

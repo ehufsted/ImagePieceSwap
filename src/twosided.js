@@ -35,6 +35,7 @@ import { toSpace, UNIT_LAB_DE } from './core/color.js';
 import { recolor } from './core/paletteSwap.js';
 import { hungarian, ssd } from './core/assign.js';
 import { allowedTurns, turnThumbs, turnPoint, TURN_NAMES } from './core/turn.js';
+import { maskSet, eachPixel, fits, tabTurns } from './core/tabs.js';
 
 export const TWOSIDED_DEFAULTS = { balance: 0.5 };
 
@@ -52,21 +53,27 @@ const origin = (i, g) => ({ c: i % g.cols, r: Math.floor(i / g.cols), x: (i % g.
  * @param {Float32Array[]} AmT, BmT  thumbnails compared against them (maybe recolored), one array per turn
  * @returns {{C: Float64Array, Q: Uint8Array}}  C[a*n + b], Q the turn
  */
-export function pairCosts(A, B, AmT, BmT, g, d, turns, balance = 0.5) {
+export function pairCosts(A, B, AmT, BmT, g, d, turns, balance = 0.5, allowed = null) {
   const n = g.n, wA = 1 - balance, wB = balance;
   const C = new Float64Array(n * n), Q = new Uint8Array(n * n);
+  let max = 0;
   for (let a = 0; a < n; a++) {
     const ma = mirrorSlot(a, g);
     for (let b = 0; b < n; b++) {
       const mb = mirrorSlot(b, g);
       let best = Infinity, bq = 0;
       turns.forEach((q, t) => {
+        if (allowed && !allowed(a, b, q)) return;
         const c = wA * ssd(BmT[t], b, A, ma, d) + wB * ssd(AmT[t], a, B, mb, d);
         if (c < best) { best = c; bq = q; }
       });
       C[a * n + b] = best; Q[a * n + b] = bq;
+      if (best < Infinity && best > max) max = best;
     }
   }
+  // a pairing whose shapes cannot fit costs more than any whole puzzle
+  const big = (max + 1) * (n + 1);
+  for (let k = 0; k < n * n; k++) if (C[k] === Infinity) C[k] = big;
   return { C, Q };
 }
 
@@ -97,7 +104,11 @@ export function finishTwoSided(srcWork, tgtWork, matchA, g, fit, s, timing, lap,
   const tA = thumbnails(srcWork, g, s.k), tB = thumbnails(tgtWork, g, s.k);
   const tAm = thumbnails(matchA, g, s.k), tBm = thumbnails(matchB, g, s.k);
   const { kx, ky } = tA, d3 = tA.d, d = lum ? d3 / 3 : d3;
-  const { turns, limited } = allowedTurns(s.rotation, g.tw, g.th);
+  const allowedT = allowedTurns(s.rotation, g.tw, g.th), limited = allowedT.limited;
+  const tabStyle = (s.tabs || {}).style || 'off', tabbed = tabStyle !== 'off';
+  const turns = tabbed ? tabTurns(tabStyle, allowedT.turns) : allowedT.turns;
+  // with tabs, in arrangement 2 (seen from the front) piece a sits in slot m(b) turned q: its shape must fit there
+  const allowed = tabbed ? (a, b, q) => fits(a, mirrorSlot(b, g), q, g) : null;
   // turn as triples, then reduce to lightness if asked
   const A = keepL(conv(tA.data)), B = keepL(conv(tB.data));
   const AmRaw = conv(tAm.data), BmRaw = conv(tBm.data);
@@ -105,7 +116,7 @@ export function finishTwoSided(srcWork, tgtWork, matchA, g, fit, s, timing, lap,
   // turned as triples, then (for lightness) reduced to L
   const AmT = turns.map((q) => keepL(turnThumbs(AmRaw, g.n, kx, ky, q)));
   const BmT = turns.map((q) => keepL(turnThumbs(BmRaw, g.n, kx, ky, q)));
-  const { C, Q } = pairCosts(A, B, AmT, BmT, g, d, turns, balance);
+  const { C, Q } = pairCosts(A, B, AmT, BmT, g, d, turns, balance, allowed);
   lap('compare');
   onProgress('pairing fronts and backs');
   const colRow = hungarian(C, g.n, (done, n) => onProgress(`pairing ${done}/${n}`));   // colRow[b] = a
@@ -116,10 +127,23 @@ export function finishTwoSided(srcWork, tgtWork, matchA, g, fit, s, timing, lap,
   const scale = s.compare === 'rgb' ? 255 : UNIT_LAB_DE;
   const pieces = new Array(g.n);
   let turned = 0, eA = 0, eB = 0;
+  const masks = tabbed ? maskSet(tabStyle, g, (s.tabs || {}).size || 1) : null;
+  const copy = (S, si, D, di) => { D.data[di] = S.data[si]; D.data[di + 1] = S.data[si + 1]; D.data[di + 2] = S.data[si + 2]; };
   for (let b = 0; b < g.n; b++) {
     const a = colRow[b], q = Q[a * g.n + b], ma = mirrorSlot(a, g), mb = mirrorSlot(b, g);
-    placeTile(tgtWork, Ap, g, b, ma, q);   // A' = the backs, seen from behind in arrangement 1
-    placeTile(srcWork, Bp, g, a, mb, q);   // B' = the fronts, seen from in front in arrangement 2
+    if (tabbed) {
+      // piece a with its own shape: in arrangement 2 (seen from the front) it lies in slot m(b), turned q
+      eachPixel(masks, g, a, mb, q, (sx, sy, dx, dy) => {
+        // B': its front there shows A where it was cut
+        copy(srcWork, 3 * (sy * g.W + sx), Bp, 3 * (dy * g.W + dx));
+        // its back, seen from behind there (mirrored), shows B; in arrangement 1 that back is
+        // seen from behind at the mirror of where it was cut -- so A' gets B's pixel
+        copy(tgtWork, 3 * (dy * g.W + (g.W - 1 - dx)), Ap, 3 * (sy * g.W + (g.W - 1 - sx)));
+      });
+    } else {
+      placeTile(tgtWork, Ap, g, b, ma, q);   // A' = the backs, seen from behind in arrangement 1
+      placeTile(srcWork, Bp, g, a, mb, q);   // B' = the fronts, seen from in front in arrangement 2
+    }
     const t = turns.indexOf(q);
     const errA = Math.sqrt(ssd(BmT[t], b, A, ma, d) / d) * scale, errB = Math.sqrt(ssd(AmT[t], a, B, mb, d) / d) * scale;
     eA += errA; eB += errB;
@@ -139,6 +163,7 @@ export function finishTwoSided(srcWork, tgtWork, matchA, g, fit, s, timing, lap,
   const notes = [];
   if (fit.rotate) notes.push('A turned a quarter to match B\'s orientation.');
   if (limited) notes.push('Pieces are not square, so they turn by half turns only.');
+  if (tabbed && tabStyle === 'classic' && allowedT.turns.length > 1) notes.push('Classic tabs only fit one way round, so pieces do not turn.');
   return {
     mode: 'twosided',
     grid: g,

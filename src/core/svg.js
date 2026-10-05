@@ -14,6 +14,7 @@
 // so its number sits the way the layout shows.
 
 import { buildCutSheet } from './cutsheet.js';
+import { tabbedCuts } from './tabs.js';
 
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 const r3 = (v) => Math.round(v * 1000) / 1000;
@@ -25,7 +26,7 @@ function gridPath(g) {
   return parts.join('');
 }
 
-function sheet(g, widthMm, { href, opacity, labels, title, rects = null }) {
+function sheet(g, widthMm, { href, opacity, labels, title, rects = null, curves = null }) {
   const heightMm = (widthMm * g.H) / g.W;
   const pxPerMm = g.W / widthMm;
   const font = Math.max(1, 0.32 * Math.min(g.tw, g.th));
@@ -40,7 +41,9 @@ function sheet(g, widthMm, { href, opacity, labels, title, rects = null }) {
     out.push(`<image x="0" y="0" width="${g.W}" height="${g.H}" preserveAspectRatio="none" ` +
       `opacity="${opacity}" href="${esc(href)}" xlink:href="${esc(href)}"/>`);
   }
-  const cut = rects ? rects.map(([x, y, w, h]) => `M${x} ${y}h${w}v${h}h${-w}Z`).join('') : gridPath(g);
+  const cut = curves
+    ? `M0 0H${g.W}V${g.H}H0Z` + curves.map((l) => `M${l.xs.map((x, i) => `${r3(x)} ${r3(l.ys[i])}`).join('L')}`).join('')
+    : rects ? rects.map(([x, y, w, h]) => `M${x} ${y}h${w}v${h}h${-w}Z`).join('') : gridPath(g);
   out.push(`<path d="${cut}" fill="none" stroke="#000" stroke-width="${line}"/>`);
   out.push(`<g font-family="sans-serif" font-size="${r3(font)}" text-anchor="middle" dominant-baseline="central" ` +
     `fill="#000" stroke="#fff" stroke-width="${r3(font * 0.18)}" paint-order="stroke">`);
@@ -63,16 +66,18 @@ function sheet(g, widthMm, { href, opacity, labels, title, rects = null }) {
  * @param {{widthMm?:number, sourceHref?:string, layoutHref?:string}} opts
  * @returns {{source:string, layout:string}}
  */
-export function pieceMapSVGs(g, pieces, { widthMm = 200, sourceHref = null, layoutHref = null, kerfMm = 0, labels = true } = {}) {
+export function pieceMapSVGs(g, pieces, { widthMm = 200, sourceHref = null, layoutHref = null, kerfMm = 0, labels = true,
+  tabs = null, mirrorLayout = false } = {}) {
   // grid pieces share one size; quadtree pieces each have their own
   const at = (o, p) => [o.x + p.w / 2, o.y + p.h / 2];
   const own = g.quad ? (p) => p.w : () => 0;
   const rects = (key) => (g.quad ? pieces.map((p) => [p[key].x, p[key].y, p.w, p.h]) : null);
   const out = { mode: g.quad ? 'quadtree' : 'grid', grid: g, pieces };
   return {
-    source: cutSheetSVG(buildCutSheet(out, { widthMm, kerfMm, labels }), sourceHref, g.W, g.H),
+    source: cutSheetSVG(buildCutSheet(out, { widthMm, kerfMm, labels, tabs }), sourceHref, g.W, g.H),
     layout: sheet(g, widthMm, {
       href: layoutHref, opacity: 0.3, title: 'Layout: place each numbered piece here', rects: rects('dst'),
+      curves: tabs && tabs.style !== 'off' ? tabbedCuts(tabs.style, g, tabs.size || 1, mirrorLayout) : null,
       labels: pieces.map((p) => [...at(p.dst, p), p.label, p.rot || 0, own(p)]),
     }),
   };
@@ -216,6 +221,7 @@ export function cutSheetSVG(sheet, href, imgW, imgH) {
   out.push(`<g id="cut" fill="none" stroke="#ff0000" stroke-width="${r3(0.1 * pxPerMm)}" stroke-linejoin="round">`);
   for (const [x1, y1, x2, y2] of sheet.lines) out.push(`<path d="M${r3(x1)} ${r3(y1)}L${r3(x2)} ${r3(y2)}"/>`);
   for (const l of sheet.loops) out.push(`<path d="M${l.xs.map((x, i) => `${r3(x)} ${r3(l.ys[i])}`).join('L')}Z"/>`);
+  for (const l of sheet.paths || []) out.push(`<path d="M${l.xs.map((x, i) => `${r3(x)} ${r3(l.ys[i])}`).join('L')}"/>`);
   out.push('</g>');
   if (sheet.labels.length) {
     out.push('<g id="engrave" font-family="sans-serif" text-anchor="middle" dominant-baseline="central" fill="#000">');

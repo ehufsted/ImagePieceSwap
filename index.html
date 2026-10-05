@@ -201,6 +201,20 @@
           <input type="range" id="rows" min="2" max="120" step="1" value="18">
           <span class="val" id="rowsVal">18</span>
         </div>
+        <div class="row">
+          <label for="tabStyle">Tabs</label>
+          <select id="tabStyle">
+            <option value="off" selected>Off (squares)</option>
+            <option value="classic">Classic: one knob a side</option>
+            <option value="twin">Twin: knob and socket a side</option>
+          </select>
+        </div>
+        <div class="row" id="tabSizeRow" hidden>
+          <label for="tabSize">Tab size</label>
+          <input type="range" id="tabSize" min="0.6" max="1.4" step="0.05" value="1">
+          <span class="val" id="tabSizeVal">1.00</span>
+        </div>
+        <p class="note" id="tabNote" hidden>Jigsaw tabs, shaped so every piece still fits every slot of its kind: every inner piece is the same shape, and the border stays straight (edge and corner pieces go only where their flat sides fit). <i>Classic</i> knobs all point right or down, so pieces cannot turn. <i>Twin</i> edges carry a knob and a socket, which makes every piece the same shape even turned a quarter: turning works. Tabbed pieces interlock, so the cut sheet is not spaced for the kerf; it just makes them a little loose.</p>
         </div>
         <div class="group" id="twoGroup" hidden>
           <div class="row">

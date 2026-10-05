@@ -267,6 +267,38 @@ tiles in mirrored columns, each turned) is solved exactly, with 16 of 24
 pieces turned. That would fail if any turn's direction were wrong on either
 side.
 
+## Tabs that keep pieces interchangeable
+
+Ordinary jigsaw tabs (each knob pointing either way at random) would lock every
+piece to its own slot. `core/tabs.js` cuts every piece to one of a few shapes
+instead:
+
+- **The curves.** A shared edge is traversed in opposite directions, with
+  opposite normals, by its two pieces. A socket is therefore a knob seen as
+  `(L − t, −v)`, points reversed.
+  - *Classic* puts a knob on every right and bottom edge and a socket on every
+    left and top one. All inner pieces are one shape by translation, but they
+    cannot turn.
+  - *Twin* uses a curve that is its own reflection through the edge's middle
+    (a knob on one half, a socket on the other). The same curve on all four
+    edges gives a shape that tiles by translation and is unchanged by a
+    quarter turn (Escher's construction).
+- **A straight frame** makes border pieces differ by which sides are flat.
+  `fits(i, j, q)` (flat sides turned q equal the slot's) is passed to the
+  solvers as a hard constraint (`allowed`). A pairing that cannot fit costs
+  more than any whole assignment, and the greedy solver's same-image fallback
+  only trades between pieces that fit.
+- **True shapes everywhere.** Each piece's mask is rasterized once per flat-
+  sides combination, in its tile grown by a margin, and `eachPixel` maps it
+  to where it lands. The result, A′ and B′ are all built from those masks.
+  The harness checks that the pieces tile the picture (every pixel exactly
+  once, also shuffled and turned), that a tabbed scramble is rebuilt exactly,
+  and that a two-sided tabbed puzzle simulated from its printed sheets shows B
+  exactly.
+- **Cut sheets.** Each inner edge's curve depends only on where it is, so one
+  set of curves serves the cut sheet and every arrangement's layout (mirrored
+  for a view from behind). They are open polylines in the SVG and DXF.
+
 ## Quadtree pieces
 
 - **The split comes from the target alone** (`src/quadtree.js`). Both images

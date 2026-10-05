@@ -14,14 +14,19 @@ const ease = (u) => (u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2);
 const turnAngle = (rot) => [0, -Math.PI / 2, Math.PI, Math.PI / 2][rot & 3];
 
 /** Piece p drawn with its top-left at (x, y) when unturned, scaled by s and turned by a about its center. */
-function drawPiece(ctx, srcCanvas, p, x, y, s, a) {
-  if (!a && s === 1) { ctx.drawImage(srcCanvas, p.src.x, p.src.y, p.w, p.h, x, y, p.w, p.h); return; }
+function drawPiece(ctx, srcCanvas, p, x, y, s, a, sprite = null) {
+  if (!sprite && !a && s === 1) { ctx.drawImage(srcCanvas, p.src.x, p.src.y, p.w, p.h, x, y, p.w, p.h); return; }
   ctx.save();
   ctx.translate(x + p.w / 2, y + p.h / 2);
   ctx.rotate(a);
   ctx.scale(s, s);
-  ctx.drawImage(srcCanvas, p.src.x, p.src.y, p.w, p.h, -p.w / 2, -p.h / 2, p.w, p.h);
-  if (s !== 1) ctx.strokeRect(-p.w / 2, -p.h / 2, p.w, p.h);
+  if (sprite) {
+    // a tabbed piece: its own shape, a margin M round its tile
+    ctx.drawImage(sprite.canvas, -p.w / 2 - sprite.M, -p.h / 2 - sprite.M);
+  } else {
+    ctx.drawImage(srcCanvas, p.src.x, p.src.y, p.w, p.h, -p.w / 2, -p.h / 2, p.w, p.h);
+    if (s !== 1) ctx.strokeRect(-p.w / 2, -p.h / 2, p.w, p.h);
+  }
   ctx.restore();
 }
 
@@ -41,7 +46,7 @@ export function schedule(out) {
  * @param {HTMLCanvasElement} srcCanvas  the cropped source, at grid size
  * @param {HTMLCanvasElement} tgtCanvas  the target, shown faintly underneath
  */
-export function drawFrame(ctx, out, start, srcCanvas, tgtCanvas, t) {
+export function drawFrame(ctx, out, start, srcCanvas, tgtCanvas, t, sprites = null) {
   const g = out.grid;
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, g.W, g.H);
@@ -54,15 +59,15 @@ export function drawFrame(ctx, out, start, srcCanvas, tgtCanvas, t) {
     const u = Math.min(1, Math.max(0, (t - start[p.id]) / MOVE));
     if (u >= 1) landed.push(p);
     else if (u > 0) flying.push([p, ease(u)]);
-    else drawPiece(ctx, srcCanvas, p, p.src.x, p.src.y, 1, 0);
+    else drawPiece(ctx, srcCanvas, p, p.src.x, p.src.y, 1, 0, sprites && sprites[p.id]);
   }
-  for (const p of landed) drawPiece(ctx, srcCanvas, p, p.dst.x, p.dst.y, 1, turnAngle(p.rot));
+  for (const p of landed) drawPiece(ctx, srcCanvas, p, p.dst.x, p.dst.y, 1, turnAngle(p.rot), sprites && sprites[p.id]);
   ctx.strokeStyle = '#000a';
   for (const [p, e] of flying) {
     const x = p.src.x + (p.dst.x - p.src.x) * e, y = p.src.y + (p.dst.y - p.src.y) * e;
     // a slight lift mid-flight, so moving pieces read as above the others
     const s = 1 + 0.15 * Math.sin(Math.PI * e);
     ctx.lineWidth = Math.max(0.5, Math.min(g.tw, g.th) / 20) / s;
-    drawPiece(ctx, srcCanvas, p, x, y, s, turnAngle(p.rot) * e);
+    drawPiece(ctx, srcCanvas, p, x, y, s, turnAngle(p.rot) * e, sprites && sprites[p.id]);
   }
 }
