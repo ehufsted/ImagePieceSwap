@@ -159,7 +159,6 @@ $('outWidth').addEventListener('change', (e) => { S.outWidth = +e.target.value; 
 $('autoRotate').addEventListener('change', (e) => { S.autoRotate = e.target.checked; resetCrop(false); updateNotes(); scheduleRun(); });
 $('resetCrop').addEventListener('click', () => resetCrop(true));
 $('compare').addEventListener('change', (e) => { S.compare = e.target.value; scheduleRun(); });
-$('metric').addEventListener('change', (e) => { S.metric = e.target.value; $('metricNote').hidden = S.metric !== 'ssim'; scheduleRun(); });
 $('rotation').addEventListener('change', (e) => { S.rotation = e.target.value; updateNotes(); scheduleRun(0); });
 const CM_NOTES = {
   meanstd: 'Mean & spread: each channel shifted and scaled to the target\'s average and contrast.',
@@ -400,9 +399,7 @@ function onDone(out) {
   recBtn.hidden = !out.images.recolored;
   if (recBtn.hidden && state.view === 'recolored') setView('result');
   const g = out.grid, st = out.stats;
-  // 1 - SSIM lives in [0, 2]: it needs more decimals than an RMS difference
-  const fmt = (v) => (st.errorUnit === '1−SSIM' ? v.toFixed(3) : v.toFixed(1));
-  $('statErr').textContent = `${fmt(st.meanError)} ${st.errorUnit}`;
+  $('statErr').textContent = `${st.meanError.toFixed(1)} ${st.errorUnit}`;
   if (out.mode === 'freeform') {
     $('statPieces').textContent = `${st.placed} / ${g.n} pieces placed`;
     $('statPieces').className = st.placed < g.n ? 'warn' : '';
@@ -411,7 +408,7 @@ function onDone(out) {
   } else if (out.mode === 'twosided') {
     $('statPieces').textContent = `${g.n} two-sided pieces`;
     $('statPieces').className = '';
-    $('statErr').textContent = `A′ ${fmt(st.errorA)} · B′ ${fmt(st.errorB)} ${st.errorUnit}`;
+    $('statErr').textContent = `A′ ${st.errorA.toFixed(1)} · B′ ${st.errorB.toFixed(1)} ${st.errorUnit}`;
     $('statMoved').textContent = `${st.moved} / ${g.n}`;
     $('statTurnedWrap').hidden = st.turns.length < 2;
   } else if (out.mode === 'quadtree') {

@@ -237,19 +237,6 @@ of each gap. A grid's cuts stay straight lines through the whole sheet, one
 per gap. The harness measures every tile edge at exactly k/2 from its cut, and
 checks that no two quadtree cut rectangles overlap.
 
-## Measures: SSD and SSIM
-
-`core/metric.js` gives the solvers a cost per pair. SSD is the default. SSIM is
-averaged over windows of up to 4×4 thumbnail cells, per channel. Each
-thumbnail's per-window means and variances are computed once, so a pair costs
-only the covariances, the same order of work as SSD. The cost is 1 − SSIM,
-additive over pieces, so the optimal solver minimizes it exactly (checked
-against brute force). Windows are measured after turning, so turns work as
-with SSD. Freeform cannot take SSIM through the FFT, so it shortlists twice as
-many places by SSD and chooses among them by SSIM, computed directly over 8×8
-windows of the piece. Measured on Mona Lisa → Starry Night at 1,280 pieces:
-the same time as SSD (2 s), with more pattern kept and patchier tone.
-
 ## Two-sided puzzles
 
 Each piece is a pair: an A tile on the front, a B tile on the back. Turning the

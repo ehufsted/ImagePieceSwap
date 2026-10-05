@@ -19,7 +19,6 @@ import * as quadtree from './quadtree.js';
 import * as cutsheet from './cutsheet.js';
 import * as twosided from './twosided.js';
 import * as tabs from './tabs.js';
-import * as metric from './metric.js';
 
 export const SECTIONS = [
   ['core.color', color],
@@ -39,7 +38,6 @@ export const SECTIONS = [
   ['cutsheet', cutsheet],
   ['twosided', twosided],
   ['tabs', tabs],
-  ['metric', metric],
 ];
 
 /** Headless: run every section (or those named) synchronously. */

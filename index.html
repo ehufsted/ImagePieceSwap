@@ -344,14 +344,6 @@
             <option value="lum">Lightness only</option>
           </select>
         </div>
-        <div class="row">
-          <label for="metric">Measure</label>
-          <select id="metric">
-            <option value="ssd" selected>Difference (SSD)</option>
-            <option value="ssim">Structure (SSIM)</option>
-          </select>
-        </div>
-        <p class="note" id="metricNote" hidden>SSIM compares local brightness, contrast and pattern rather than raw values, so a piece with the right structure beats one that is merely the right average color. It works on the compare thumbnails, in windows of up to 4&times;4: raise <i>Compare detail</i> to give it structure to see (at 1 it only compares brightness). In freeform, the difference shortlists the places and SSIM chooses among them. The trade-off: SSIM keeps more pattern inside the pieces but cares less about exact brightness, so neighboring pieces can jump in tone more than with the difference.</p>
         <div class="row" id="rotationRow">
           <label for="rotation">Rotation</label>
           <select id="rotation">
