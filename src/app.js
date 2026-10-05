@@ -721,19 +721,33 @@ function renderFree() {
   }
   if (v === 'compare') {
     const stage = $('stage');
-    const sc = FV.sceneLayout(out, stage.clientWidth - 28, stage.clientHeight - 28);
+    const aw = stage.clientWidth - 28, ah = stage.clientHeight - 28;
     const gap = Math.round(0.03 * Math.max(W, H));
-    const hz = sc.w > sc.h;
-    const tw = hz ? SW + 2 * (W + gap) : Math.max(SW, W), th = hz ? Math.max(SH, H) : SH + 2 * (H + gap);
+    // the arrangement that shows everything largest: all in a row, all in a column, the source
+    // beside the target over the result, or the source above the target beside the result
+    const layouts = [
+      { w: SW + 2 * (W + gap), h: Math.max(SH, H), at: (k) => [SW + gap + k * (W + gap), 0] },
+      { w: Math.max(SW, W), h: SH + 2 * (H + gap), at: (k) => [0, SH + gap + k * (H + gap)] },
+      { w: SW + gap + W, h: Math.max(SH, 2 * H + gap), at: (k) => [SW + gap, k * (H + gap)] },
+      { w: Math.max(SW, 2 * W + gap), h: SH + gap + H, at: (k) => [k * (W + gap), SH + gap] },
+    ];
+    const L = layouts.reduce((b, l) => (Math.min(aw / l.w, ah / l.h) > Math.min(aw / b.w, ah / b.h) ? l : b));
+    const tw = L.w, th = L.h;
     const ctx = prepare(tw, th);
     ctx.fillStyle = '#303030'; ctx.fillRect(0, 0, tw, th);
     ctx.drawImage(C.source, 0, 0);
     FV.drawOutlines(ctx, out.pieces, 'cut', state.layout.scale, FV.toSource, '#ababff');
-    const at = (k) => (hz ? [SW + gap + k * (W + gap), 0] : [0, SH + gap + k * (H + gap)]);
+    editOverlay(ctx, out, 'src');
+    const at = L.at;
+    // where each panel sits, for clicks and drags when editing by hand
+    state.layout.panels = { source: [0, 0, SW, SH], target: [...at(0), W, H], result: [...at(1), W, H] };
     [C.target, C.result].forEach((c, k) => {
       const [x, y] = at(k);
       ctx.drawImage(c, x, y);
-      if (showOut) { ctx.save(); ctx.translate(x, y); FV.drawOutlines(ctx, out.pieces, 'outline', state.layout.scale); ctx.restore(); }
+      ctx.save(); ctx.translate(x, y);
+      if (showOut) FV.drawOutlines(ctx, out.pieces, 'outline', state.layout.scale);
+      editOverlay(ctx, out, 'dst');
+      ctx.restore();
     });
     return;
   }
@@ -819,20 +833,42 @@ function toView(e) {
   return [(e.clientX - r.left) / s, (e.clientY - r.top) / s];
 }
 
+/**
+ * Where a pointer is, for editing: {panel: 'source' | 'target' | 'result', x, y}
+ * in that panel's own pixels (source pixels, or output pixels), or null. In the
+ * side-by-side view the panel comes from where it was drawn; in a single view it
+ * is that view.
+ */
+function editPoint(e) {
+  const [x, y] = toView(e), v = state.view;
+  if (v === 'compare') {
+    for (const [panel, [px, py, w, h]] of Object.entries(state.layout.panels || {})) {
+      if (x >= px && y >= py && x < px + w && y < py + h) return { panel, x: x - px, y: y - py };
+    }
+    return null;
+  }
+  return v === 'source' || v === 'target' || v === 'result' ? { panel: v, x, y } : null;
+}
+
 $('ffManual').addEventListener('change', (e) => {
   $('ffManualGroup').hidden = !e.target.checked;
-  if (e.target.checked && state.out && state.out.mode === 'freeform') { startEditing(); if (state.view !== 'source') setView('source'); }
+  // editing needs the source and the target side by side
+  if (e.target.checked && state.out && state.out.mode === 'freeform') { startEditing(); if (state.view !== 'compare') setView('compare'); }
   render();
 });
 
 $('view').addEventListener('pointerdown', (e) => {
   if (!editing()) return;
-  const out = state.out, E = state.edit, [x, y] = toView(e);
-  if (state.view === 'source') {
+  const out = state.out, E = state.edit, at = editPoint(e);
+  if (!at) return;
+  const { x, y } = at;
+  if (at.panel === 'source') {
     const id = pieceAtSource(out, x, y);
     if (id >= 0) {
       select(id);
-      E.drag = { id, x, y, u: [...out.pieces[id].u] };
+      // drags are measured in the view's own pixels, which are source pixels in every view that shows the source
+      const [vx, vy] = toView(e);
+      E.drag = { id, x: vx, y: vy, u: [...out.pieces[id].u] };
       try { $('view').setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     } else if (E.sel >= 0 && !out.pieces[E.sel].placed) {
       const p = out.pieces[E.sel];
@@ -840,7 +876,7 @@ $('view').addEventListener('pointerdown', (e) => {
       pieceChanged(p.id);
       render();
     }
-  } else if (state.view === 'result' || state.view === 'target') {
+  } else {
     const id = pieceAtTarget(out, x, y);
     if (id >= 0) select(id);
   }
@@ -857,8 +893,10 @@ const endEditDrag = () => { state.edit.drag = null; };
 $('view').addEventListener('pointerup', endEditDrag);
 $('view').addEventListener('pointercancel', endEditDrag);
 $('view').addEventListener('wheel', (e) => {
-  if (!editing() || state.view !== 'source') return;
-  const out = state.out, [x, y] = toView(e);
+  if (!editing()) return;
+  const at = editPoint(e);
+  if (!at || at.panel !== 'source') return;
+  const out = state.out, { x, y } = at;
   const id = pieceAtSource(out, x, y);
   const target = id >= 0 ? id : state.edit.sel;
   if (target < 0 || !out.pieces[target].placed) return;

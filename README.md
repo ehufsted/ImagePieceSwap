@@ -54,11 +54,14 @@ browsers block its ES modules. Any static server works.
       difference in 2 passes with a source 3.2× the result's area, but 0.6% at 7.6×.
     - *Edit by hand* lets you move the pieces yourself, starting from the
       automatic layout.
-      - In the Source view, drag a piece to choose where it is cut from, and
-        scroll over it to turn it to any angle. The result updates as you go.
+      - Edits happen in the Side by side view, which shows the source, the
+        target and the result together. On the source, drag a piece to choose
+        where it is cut from, and scroll over it to turn it to any angle. The
+        result updates as you go.
       - Arrow keys nudge the selected piece and `[` / `]` turn it; Delete
         takes it off the source.
-      - Click a piece in the Result or Target view to select it. *Clear all*
+      - Click a piece on the target or the result to select it. It is marked
+        in all three panels. *Clear all*
         empties the source; then place a selected piece by clicking the
         source.
       - *Fine-tune* (one piece, or all) searches close to where each sits, at
