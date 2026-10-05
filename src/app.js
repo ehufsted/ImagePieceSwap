@@ -36,7 +36,7 @@ const state = {
   anim: { t: 0, playing: false, start: null, raf: 0, last: 0 },
   turned: null,                            // {key, canvas}: the source turned for the Source view
   sprites: null,                           // freeform: one canvas per piece, for the animation
-  edit: { sel: -1, occ: null, img: null, drag: null, edited: false },   // freeform, by hand
+  edit: { sel: -1, occ: null, img: null, drag: null, edited: false, tuning: false },   // freeform, by hand
   layout: null,                            // last drawn view geometry, for pointer mapping
 };
 window.ips = state; // for poking at from the console / a test driver
@@ -799,10 +799,12 @@ function pieceChanged(id) {
   renderPiece(out, E.img.data, out.images.source.data, p);
   const [x0, y0, x1, y1] = p.bbox;
   state.canvases.result.getContext('2d').putImageData(E.img, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+  // one full turn at most, [0, 2 pi), as the automatic layout gives (the animation turns back the short way from it)
+  p.theta = ((p.theta % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
   E.occ.set(id);
   if (p.placed) {
     p.cost = placementCost(out.manual, p, p.u[0], p.u[1], p.theta);
-    p.error = Number.isFinite(p.cost) ? errorOf(out.manual, p.cost) : 0;
+    p.error = Number.isFinite(p.cost) ? errorOf(out.manual, p.cost) : NaN;   // off the source: no score (and it clashes)
     p.turnDeg = Math.round((((p.theta * 180) / Math.PI) % 360 + 360) % 360 * 1000) / 1000;
   }
   E.edited = true;
@@ -815,7 +817,8 @@ function editStats() {
   const clashes = E.occ ? E.occ.clashes().length : 0;
   $('statPieces').textContent = `${placed.length} / ${n} pieces placed` + (clashes ? ` · ${clashes} clashing` : '');
   $('statPieces').className = placed.length < n || clashes ? 'warn' : '';
-  $('statErr').textContent = `${(placed.reduce((a, p) => a + p.error, 0) / Math.max(1, placed.length)).toFixed(1)} ${out.stats.errorUnit}`;
+  const scored = placed.filter((p) => Number.isFinite(p.error));
+  $('statErr').textContent = `${(scored.reduce((a, p) => a + p.error, 0) / Math.max(1, scored.length)).toFixed(1)} ${out.stats.errorUnit}`;
   $('statTurned').textContent = `${placed.filter((p) => Math.abs(p.turnDeg) > 1e-6 && Math.abs(p.turnDeg - 360) > 1e-6).length} / ${n}`;
   $('ffTuneOne').disabled = !(E.sel >= 0 && out.pieces[E.sel].placed);
   out.stats.placed = placed.length;
@@ -909,11 +912,14 @@ $('view').addEventListener('wheel', (e) => {
   render();
 }, { passive: false });
 window.addEventListener('keydown', (e) => {
-  if (!editing() || state.edit.sel < 0 || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  // edits only where they can be seen: Side by side
+  if (!editing() || state.view !== 'compare' || state.edit.sel < 0 || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
   const p = state.out.pieces[state.edit.sel], step = e.shiftKey ? 5 : 1;
   const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+  // the bracket keys by position (e.code): with Shift held, e.key is '{' or '}'
+  const turn = { BracketLeft: -1, BracketRight: 1 }[e.code];
   if (p.placed && moves[e.key]) { p.u = [p.u[0] + moves[e.key][0], p.u[1] + moves[e.key][1]]; }
-  else if (p.placed && (e.key === '[' || e.key === ']')) p.theta += ((e.key === ']' ? 1 : -1) * (e.shiftKey ? 0.2 : 1) * Math.PI) / 180;
+  else if (p.placed && turn) p.theta += (turn * (e.shiftKey ? 0.2 : 1) * Math.PI) / 180;
   else if (e.key === 'Delete' || e.key === 'Backspace') p.placed = false;
   else return;
   e.preventDefault();
@@ -928,11 +934,19 @@ function tune(id) {
   let r = fineTune(out.manual, p, free);
   // a piece that clashes where it is must move: look further out for a free spot, whatever it costs
   if (!r.moved && E.occ.clashes().includes(id)) {
+    const before = r.before;
     for (const radius of [6, 12, 24]) {
       r = fineTune(out.manual, p, free, { radius, anyCost: true });
       if (r.moved) break;
     }
     r.cleared = r.moved;
+    if (r.cleared) {
+      // clear now: polish the new spot as any other
+      p.u = [r.ux, r.uy]; p.theta = r.theta; pieceChanged(id);
+      const polish = fineTune(out.manual, p, free);
+      if (polish.moved) { p.u = [polish.ux, polish.uy]; p.theta = polish.theta; pieceChanged(id); }
+      return { ...polish, before, cleared: true, moved: true };
+    }
   }
   if (r.moved) { p.u = [r.ux, r.uy]; p.theta = r.theta; pieceChanged(id); }
   return r;
@@ -949,14 +963,22 @@ $('ffTuneOne').addEventListener('click', () => {
   }
 });
 $('ffTuneAll').addEventListener('click', () => {
-  if (!editing()) return;
-  const ids = state.out.pieces.filter((p) => p.placed).map((p) => p.id);
+  if (!editing() || state.edit.tuning) return;
+  // one pass at a time, on the layout it started on: a new layout (a setting changed) stops it
+  const out = state.out, ids = out.pieces.filter((p) => p.placed).map((p) => p.id);
   let k = 0, better = 0;
+  state.edit.tuning = true;
+  $('ffTuneAll').disabled = true;
+  const done = (msg) => { state.edit.tuning = false; $('ffTuneAll').disabled = false; if (msg) setStatus(msg); };
   const step = () => {
-    for (let t = 0; t < 3 && k < ids.length; t++, k++) { const r = tune(ids[k]); if (r && r.moved) better++; }
+    if (state.out !== out || !editing()) { done(); return; }
+    for (let t = 0; t < 3 && k < ids.length; t++, k++) {
+      const r = tune(ids[k]);
+      if (r && r.moved) better++;
+    }
     setStatus(`fine-tuning ${k}/${ids.length}…`);
     render();
-    if (k < ids.length) setTimeout(step, 0); else setStatus(`fine-tuned: ${better} of ${ids.length} pieces moved to a better spot`);
+    if (k < ids.length) setTimeout(step, 0); else done(`fine-tuned: ${better} of ${ids.length} pieces moved to a better spot`);
   };
   step();
 });

@@ -16,7 +16,8 @@ import { regionInfo } from './core/slab.js';
 function samplesOf(ctx) {
   if (ctx._samples) return ctx._samples;
   const { labelsW, w, h, T, C } = ctx;
-  const n = Math.max(...labelsW) + 1;
+  let n = 0;
+  for (let i = 0; i < labelsW.length; i++) if (labelsW[i] >= n) n = labelsW[i] + 1;   // not Math.max(...): too many arguments on big sizes
   const xs = Array.from({ length: n }, () => []), ys = Array.from({ length: n }, () => []), vals = Array.from({ length: n }, () => []);
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
@@ -43,9 +44,12 @@ export function placementCost(ctx, p, ux, uy, theta) {
   for (let k = 0; k < sm.xs.length; k++) {
     const dx = sm.xs[k] - cx, dy = sm.ys[k] - cy;
     const fx = qx0 + co * dx - si * dy - 0.5, fy = qy0 + si * dx + co * dy - 0.5;
-    if (fx < 0 || fy < 0 || fx > sw - 1 || fy > sh - 1) return Infinity;
-    const x0 = Math.floor(fx), y0 = Math.floor(fy), x1 = Math.min(sw - 1, x0 + 1), y1 = Math.min(sh - 1, y0 + 1);
-    const tx = fx - x0, ty = fy - y0;
+    // off the source only beyond its outer pixels' edges (as the layout's footprint counts it);
+    // within half a pixel of the edge, the edge pixel is read
+    if (fx < -0.5 || fy < -0.5 || fx > sw - 0.5 || fy > sh - 0.5) return Infinity;
+    const x0 = Math.max(0, Math.min(sw - 1, Math.floor(fx))), y0 = Math.max(0, Math.min(sh - 1, Math.floor(fy)));
+    const x1 = Math.min(sw - 1, x0 + 1), y1 = Math.min(sh - 1, y0 + 1);
+    const tx = Math.min(1, Math.max(0, fx - x0)), ty = Math.min(1, Math.max(0, fy - y0));
     for (let c = 0; c < C; c++) {
       const a = S[C * (y0 * sw + x0) + c], b = S[C * (y0 * sw + x1) + c], d = S[C * (y1 * sw + x0) + c], e = S[C * (y1 * sw + x1) + c];
       const v = (1 - ty) * ((1 - tx) * a + tx * b) + ty * ((1 - tx) * d + tx * e) - sm.vals[k * C + c];
@@ -90,7 +94,18 @@ export function fineTune(ctx, p, isFree, { radius = 3, degrees = 4, anyCost = fa
     }
     return { x, y, t, c };
   });
-  refined.push(...pts.slice(6, 40));
+  if (anyCost) {
+    // the piece must move, and the best spots cluster round where it is blocked: try the best
+    // spot of every 2 x 2 search-pixel cell instead, so the whole area gets a look
+    const cells = new Map();
+    for (const q of pts) {
+      const key = `${Math.round((q.x - p.u[0]) / (2 * step0))},${Math.round((q.y - p.u[1]) / (2 * step0))}`;
+      if (!cells.has(key)) cells.set(key, q);   // pts is sorted: the first is the cell's best
+    }
+    refined.push(...cells.values());
+  } else {
+    refined.push(...pts.slice(6, 40));
+  }
   refined.sort((a, b) => a.c - b.c);
   for (const q of refined) {
     if (!anyCost && q.c > before + 1e-12) break;

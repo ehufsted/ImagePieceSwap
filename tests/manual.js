@@ -84,6 +84,33 @@ export function run() {
     }
     check('a sharp best spot (noise planted in noise): knocked 1.6 + 1.2 px and 3 degrees off, fine-tuning finds it',
       exact === pieces.length, `${exact}/${pieces.length} found to 0.1 px and 0.2 degrees`);
+    // a piece that must move, where everything within 15 search pixels is taken: the widened search reaches past it
+    const p = pieces[0];
+    p.u = [p.c[0] + 30, p.c[1] + 20]; p.theta = 0;
+    const blocked = (x, y) => Math.hypot(x - p.u[0], y - p.u[1]) <= 15;
+    let r = null;
+    for (const radius of [6, 12, 24]) { r = fineTune(sctx, p, (x, y) => !blocked(x, y), { radius, anyCost: true }); if (r.moved) break; }
+    check('a clashing piece with everything within 15 px taken: the widened search finds a free spot beyond',
+      r.moved && !blocked(r.ux, r.uy), r.moved ? `moved ${num(Math.hypot(r.ux - p.u[0], r.uy - p.u[1]), 1)} px` : 'not moved');
+  }
+
+  // a piece flush against the source's edge scores (as the layout's footprint allows it there)
+  {
+    const p = out.pieces.find((q) => q.placed && q.theta % (Math.PI / 2) !== 0) || out.pieces[0];
+    const occ2 = new Occupancy(out);
+    let x = p.u[0];
+    while (occ2.footprintOf(p.id, x - 0.25, p.u[1], p.theta)) x -= 0.25;   // slide left until one more step leaves the source
+    check('a turned piece flush against the source\'s edge has a finite score', Number.isFinite(placementCost(ctx, p, x, p.u[1], p.theta)),
+      `${num((p.theta * 180) / Math.PI, 1)} degrees, center at x = ${num(x, 2)}`);
+  }
+
+  // big search sizes: a label map of 300k pixels does not overflow the argument list
+  {
+    const w = 640, h = 480, bigCtx = { T: new Float32Array(w * h), S: new Float32Array(w * h * 4), C: 1, w, h, sw: 2 * w, sh: 2 * h, f: 1,
+      labelsW: new Int32Array(w * h), scale: 255 };
+    let ok = true;
+    try { placementCost(bigCtx, { id: 0, c: [w / 2, h / 2] }, w, h, 0); } catch { ok = false; }
+    check('a 640 x 480 search (307,200 labels) scores without overflowing', ok);
   }
 
   // a piece dropped onto another clashes; fine-tuning it with anyCost (it must move) finds a free spot
