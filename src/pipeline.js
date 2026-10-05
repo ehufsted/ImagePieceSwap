@@ -1,0 +1,161 @@
+// The whole chain, DOM-free: the worker runs it, and so does the harness.
+//
+//   fit       source turned (if its orientation disagrees) and cropped to the
+//             grid's aspect; both images resampled onto the grid
+//   recolor   a COPY of the source moved toward the target's colors (paletteSwap),
+//             for matching only
+//   compare   thumbnails of every piece and slot, in RGB, Lab or lightness
+//             (Lab's L alone); with rotation,
+//             the pieces' thumbnails in every allowed orientation too
+//   assign    greedy (middle out) or optimal, each piece at its best turn
+//   assemble  the result, from the original source pixels
+//
+// Same-image mode: the target is the source itself (same crop), and no piece may
+// stay in its own slot.
+
+import { fromRGBA, toRGBA, rotate90ccw, resampleRect } from './core/raster.js';
+import { gridFor, fitSource, thumbnails, centerOrder } from './core/grid.js';
+import { toSpace, UNIT_LAB_DE } from './core/color.js';
+import { recolor } from './core/paletteSwap.js';
+import { solveGreedy, solveOptimal } from './core/assign.js';
+import { buildPieces } from './core/pieces.js';
+import { allowedTurns, turnThumbs } from './core/turn.js';
+import { assemble } from './core/assemble.js';
+
+export const DEFAULTS = {
+  cols: 24,
+  rows: 24,
+  square: true,
+  outWidth: 720,
+  autoRotate: true,
+  crop: { cx: 0.5, cy: 0.5, zoom: 1 },
+  method: 'optimal',     // 'greedy' | 'optimal'
+  k: 4,                  // thumbnail size compared, across
+  compare: 'rgb',        // 'rgb' | 'lab' | 'lum' (L alone)
+  // photomosaicFn's default paletteSwapParams = {2, 'rgb'}; mode 'off' | 'meanstd' | 'hist' | 'mkl' | 'palette'
+  colorMatch: { mode: 'hist', space: 'rgb', lightnessOnly: false, strength: 1 },
+  rotation: 'none',      // 'none' | '180' | '90' (quarter turns: square pieces only)
+  sameImage: false,
+};
+
+/**
+ * Above this many pieces the optimal solver gets slow (O(n^3)); the app warns.
+ * Measured in Chrome: 456 pieces 0.12 s, 2880 pieces 8.5 s.
+ */
+export const OPTIMAL_WARN = 2000;
+
+/** Every third value (L) of a unit-Lab buffer. */
+function lightness(data) {
+  const out = new Float32Array(data.length / 3);
+  for (let i = 0; i < out.length; i++) out[i] = data[3 * i];
+  return out;
+}
+
+/** Normalized settings: DEFAULTS under whatever is given, nested objects included. */
+export function withDefaults(settings = {}) {
+  return { ...DEFAULTS, ...settings, crop: { ...DEFAULTS.crop, ...(settings.crop || {}) },
+    colorMatch: { ...DEFAULTS.colorMatch, ...(settings.colorMatch || {}) } };
+}
+
+/**
+ * The grid and the source's fit, from the image sizes alone (the app draws its
+ * crop overlay from this, so it always agrees with the run). In same-image mode
+ * the grid follows the source's own crop, unturned, so source and target agree.
+ */
+export function planFit(srcW, srcH, tgtW, tgtH, settings) {
+  const s = withDefaults(settings);
+  if (s.sameImage) {
+    const fit0 = fitSource(srcW, srcH, srcW / srcH, { ...s.crop, autoRotate: false });
+    const g = gridFor(fit0.rect.w, fit0.rect.h, s);
+    return { g, fit: fitSource(srcW, srcH, g.W / g.H, { ...s.crop, autoRotate: false }) };
+  }
+  const g = gridFor(tgtW, tgtH, s);
+  return { g, fit: fitSource(srcW, srcH, g.W / g.H, { ...s.crop, autoRotate: s.autoRotate }) };
+}
+
+/**
+ * @param {{width,height,data}} srcRGBA  pieces come from here
+ * @param {{width,height,data}|null} tgtRGBA  rebuilt; ignored in same-image mode
+ * @param {object} settings  see DEFAULTS
+ * @param {{onProgress?:(stage:string)=>void}} hooks
+ */
+export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () => {} } = {}) {
+  const same = !!settings.sameImage || !tgtRGBA;
+  const s = withDefaults({ ...settings, sameImage: same });
+  const timing = {};
+  let t0 = performance.now();
+  const lap = (name) => { const t = performance.now(); timing[name] = t - t0; t0 = t; };
+
+  onProgress('fitting');
+  const src = fromRGBA(srcRGBA);
+  const tgt = same ? src : fromRGBA(tgtRGBA);
+  const { g, fit } = planFit(src.w, src.h, tgt.w, tgt.h, s);
+  const srcWork = resampleRect(fit.rotate ? rotate90ccw(src) : src, fit.rect, g.W, g.H);
+  const tgtWork = same ? srcWork : resampleRect(tgt, { x: 0, y: 0, w: tgt.w, h: tgt.h }, g.W, g.H);
+  lap('fit');
+
+  onProgress('matching colors');
+  const matchSrc = recolor(srcWork, tgtWork, s.colorMatch);
+  lap('recolor');
+
+  onProgress('comparing');
+  const A = thumbnails(matchSrc, g, s.k), B = thumbnails(tgtWork, g, s.k);
+  const lum = s.compare === 'lum';
+  const Ad = s.compare === 'rgb' ? A.data : toSpace(A.data, 'lab');
+  const Bd = s.compare === 'rgb' ? B.data : toSpace(B.data, 'lab');
+  const { turns, limited } = allowedTurns(s.rotation, g.tw, g.th);
+  // turned as triples, then (for lightness) reduced to L
+  const keep = (data) => (lum ? lightness(data) : data);
+  const As = turns.map((q) => ({ q, data: keep(turnThumbs(Ad, g.n, A.kx, A.ky, q)) }));
+  const Bk = keep(Bd), d = lum ? A.d / 3 : A.d;
+  lap('thumbnails');
+
+  const progress = (done, n) => onProgress(`placing pieces ${done}/${n}`);
+  const opts = { forbidSame: same, onProgress: progress };
+  const { slotPiece, slotCost, slotRot } = s.method === 'greedy'
+    ? solveGreedy(As, Bk, g.n, d, centerOrder(g), opts)
+    : solveOptimal(As, Bk, g.n, d, opts);
+  lap('assign');
+
+  onProgress('assembling');
+  const pieces = buildPieces(g, slotPiece, slotCost, slotRot);
+  // error per piece: RMS difference per thumbnail value, in 0-255 (RGB) or ΔE (Lab)
+  const scale = s.compare === 'rgb' ? 255 : UNIT_LAB_DE;
+  let total = 0, moved = 0, turned = 0;
+  for (const p of pieces) {
+    p.error = Math.sqrt(p.cost / d) * scale;
+    total += p.cost;
+    if (p.src.x !== p.dst.x || p.src.y !== p.dst.y) moved++;
+    if (p.rot) turned++;
+  }
+  const result = assemble(srcWork, g, pieces);
+  lap('assemble');
+
+  const notes = [];
+  if (fit.rotate) notes.push('Source turned a quarter to match the target\'s orientation.');
+  if (limited) notes.push('Pieces are not square, so they turn by half turns only.');
+  return {
+    grid: g,
+    fit,
+    settings: s,
+    slotPiece,
+    pieces,
+    stats: {
+      totalCost: total,
+      meanError: pieces.reduce((a, p) => a + p.error, 0) / g.n,
+      errorUnit: { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
+      moved,
+      turned,
+      turns,
+      thumb: { kx: A.kx, ky: A.ky },
+    },
+    images: {
+      source: toRGBA(srcWork),
+      target: toRGBA(tgtWork),
+      result: toRGBA(result),
+      recolored: matchSrc === srcWork ? null : toRGBA(matchSrc),
+    },
+    notes,
+    timing,
+  };
+}

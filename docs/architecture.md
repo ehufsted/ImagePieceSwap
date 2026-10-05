@@ -1,0 +1,158 @@
+# Architecture
+
+This page covers the rules that span several modules. Each module's own header
+explains its local reasoning.
+
+## Layers
+
+```
+shim/      mulberry32 (copied from HalftoneCuttable; nothing random uses it yet)
+core/      color (sRGB, unit Lab), raster (RGB float rasters, resampling,
+           quarter turns), grid (grid size, source fit, thumbnails, middle-out
+           order), turn (quarter turns), paletteSwap (the color-match port),
+           assign (cost, greedy, Hungarian), pieces (the piece model),
+           assemble, svg (piece map + CSV)
+pipeline.js  the whole chain; imports core/ only
+worker.js  wraps pipeline.js
+app.js     UI; the only DOM user. app/animate.js draws the Animate view,
+           app/samples.js makes the procedural samples (copied)
+```
+
+Dependencies run downward only. The app imports `pipeline.planFit` and
+`core/svg.js` directly, because the crop overlay and the downloads are
+computed on the main thread.
+
+## One grid, two images
+
+Both images are resampled onto the same `cols*tw × rows*th` raster, so every
+piece is the same size and any piece fits any slot.
+
+- **The grid's aspect follows the target**, because the target is what gets
+  rebuilt. Square tiles take their rows from that aspect. With free rows, the
+  tile height is whatever keeps the aspect, so tiles become rectangles. Either
+  way, rounding leaves the target stretched by less than a tile.
+- **The source is never stretched.** If its orientation disagrees with the
+  target's, it is turned a quarter counter-clockwise first, as
+  `photomosaicFn.m` does with `rot90`. Then a crop of the grid's aspect is cut
+  from it. That crop is the largest that fits, divided by the zoom, and is
+  slid back inside the image if it would hang over an edge.
+- **`planFit` is the only place this is decided.** The app draws the crop
+  overlay from the same function the pipeline runs, so the two cannot
+  disagree.
+- **Same-image mode** builds the grid from the source's own crop, unturned,
+  and the target *is* that crop.
+
+## Comparing pieces
+
+- **Thumbnails** are kx × ky area averages of each tile, where ky keeps the
+  tile's aspect. They come from one resample of the whole raster to
+  `cols*kx × rows*ky`. Shrinking averages each footprint by its exact
+  fractional coverage, and the footprints fall on tile boundaries, so no
+  thumbnail sees a neighboring tile's pixels (tested on flat tiles with
+  fractional footprints). k never exceeds the tile's own size, because
+  enlarging would interpolate across tiles.
+- **Cost** is the summed squared difference of thumbnails, in RGB (0–1) or
+  unit Lab. The reported error is the RMS per value, scaled to 0–255 or ΔE.
+- **Recolor is for matching only.** `paletteSwap` returns a new raster that
+  feeds only the thumbnails. `assemble` copies from the original source crop,
+  as the reference does with `im30` / `imOpt0`. The pipeline test checks that
+  every result is an exact tile permutation of the unrecolored source, with
+  each color-match mode on.
+
+## The solvers
+
+- **Greedy** is the reference's `pickFromMiddle`. Slots are taken in order of
+  distance from the center, and each gets the best unused piece. It needs no
+  matrix. In same-image mode, if the only piece left is the slot's own, it is
+  traded with the first slot filled.
+- **Optimal** is a dense n×n Float32 cost matrix plus the shortest-augmenting-
+  path Hungarian algorithm with potentials, O(n³). The harness checks it
+  against brute force on 175 cases (n ≤ 7, including ties). Measured in
+  Chrome: 456 pieces in 0.12 s, 2,880 in 8.5 s. The app warns above 2,000. A
+  newer run terminates a busy worker rather than waiting for it, because the
+  solver cannot be interrupted from inside.
+- **Same-image mode** prices a piece in its own slot above any whole
+  assignment, `(max + 1)(n + 1)`. That entry can never be part of an optimum
+  when n ≥ 2.
+
+## Beyond the reference
+
+- *Covariance* is the linear Monge–Kantorovich transfer (Pitié & Kokaram
+  2007): `x → M(x − μt) + μs` with `M = Ct^-½ (Ct^½ Cs Ct^½)^½ Ct^-½`. The
+  matrix square roots come from a cyclic Jacobi eigen-decomposition of the
+  symmetric 3×3 matrices, and a flat channel's zero eigenvalue is floored,
+  not inverted. The harness confirms it reproduces the target's full
+  covariance to 1e-11 on correlated data, where mean and spread misses the
+  cross-channel terms by 0.004.
+- *Lightness only* runs mean and spread or histogram on unit-Lab L and
+  copies a and b back exactly. Converting back to RGB can clip out-of-gamut
+  colors, which is the only way the colors change.
+- *Strength* blends in encoded RGB after converting back, so 0.5 is exactly
+  halfway, and 0 returns the original object itself.
+- *Compare on lightness* converts thumbnails to unit Lab, turns them as
+  triples, then keeps L alone. On a target with the source's tones and
+  negated a/b, comparing on L sends 119 of 160 pieces home; comparing in RGB
+  sends 1.
+
+## paletteSwap port notes
+
+- *Unit Lab* is exactly `lab2UnitLab.m`: each channel is re-centered on its
+  range's middle, and all three are divided by one shared 204.
+- *Histogram* is `mycdf.m` plus `interp1` twice. It matches through
+  piecewise-linear CDFs over the distinct values, with an extra point below
+  the lowest.
+- *Palette* is `chooseColorsVoronoi.m` (a 20³ histogram, farthest-point
+  seeding from the mean, then weighted Lloyd over the bins), with palettes
+  paired by Hungarian assignment. Each pixel becomes an exponential blend of
+  the target's palette. The reference's nWts equals nCols, so every color
+  takes part, and the scale is the mean pair distance / 4. Distances are
+  shifted by their minimum before `exp`, which cancels in the normalization
+  and keeps identical palettes from dividing 0 by 0. Unlike the reference,
+  the port does not halve the image first; that changes only the counts'
+  scale.
+- *HSV* (in the reference) is left out of the port.
+
+## Rotation
+
+- **One mapping.** `core/turn.js` holds the quarter-turn mapping
+  (counter-clockwise, as MATLAB's `rot90`). Thumbnails, assembly and the
+  tests all use it, so they cannot disagree about the direction. The
+  animation and the canvas numbers turn by the same amounts in canvas
+  angles.
+- **Turning commutes with thumbnails.** A square tile's area-average
+  footprints are symmetric, so turning a piece's thumbnail gives exactly the
+  thumbnail of the turned piece (tested). Each orientation therefore costs
+  only a re-indexing of the thumbnails already made, not a new resample.
+- **A piece costs its best orientation in each slot.** The solvers take
+  `[{q, data}]` and report `slotRot`. The pipeline test confirms that
+  allowing turns never raises the optimal total, since it is a superset of
+  placements. The scramble test turns and shuffles tiles, then checks the
+  image is rebuilt exactly with every turn recovered.
+- **Rectangles get half turns only.** A quarter turn would change a
+  rectangle's shape, so `allowedTurns` falls back to 0°/180° and says so.
+  `buildPieces` refuses an odd turn on a non-square piece rather than
+  produce one.
+- **Cost:** compare work is multiplied by the number of orientations (up to
+  4), but the Hungarian step is unchanged.
+- **Same-image mode** keeps a piece out of its own slot in every
+  orientation.
+- **For the hand-made version,** every number is underlined. The layout
+  sheet draws each number turned with its piece; the cut sheet keeps them
+  upright.
+
+## The piece model
+
+`pieces.buildPieces` gives every source tile `{src, dst, w, h, outline, rot,
+transform, cost, error}`. `rot` is the number of quarter turns
+counter-clockwise, and `transform` is the same as a name. Pieces are indexed
+and labelled by their source tile, row by row, which is the order they are
+numbered on the printed cut sheet. `outline` is the tile rectangle for now:
+it is the hook for other shapes. The animation and the SVG read pieces only
+through this model.
+
+## Animate
+
+Pieces leave in the greedy order (destination nearest the middle first), each
+taking 40% of the timeline with an ease-in-out and a slight lift. The layers
+are drawn in order: waiting pieces, then landed pieces, then pieces in flight.
+That way a landed piece covers whatever has yet to leave its slot.

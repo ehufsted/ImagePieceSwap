@@ -1,0 +1,40 @@
+// The ordered section list. Order is part of the contract: the transcript is
+// diffed between runs, so a reordering reads as a change.
+
+import { reset, say, getTally } from './runner.js';
+import * as color from './core.color.js';
+import * as raster from './core.raster.js';
+import * as grid from './core.grid.js';
+import * as turn from './core.turn.js';
+import * as paletteSwap from './core.paletteSwap.js';
+import * as assign from './core.assign.js';
+import * as assemble from './core.assemble.js';
+import * as svg from './core.svg.js';
+import * as pipeline from './pipeline.js';
+
+export const SECTIONS = [
+  ['core.color', color],
+  ['core.raster', raster],
+  ['core.grid', grid],
+  ['core.turn', turn],
+  ['core.paletteSwap', paletteSwap],
+  ['core.assign', assign],
+  ['core.assemble', assemble],
+  ['core.svg', svg],
+  ['pipeline', pipeline],
+];
+
+/** Headless: run every section (or those named) synchronously. */
+export function runAll(only = null) {
+  reset();
+  for (const [name, mod] of SECTIONS) {
+    if (only && !only.includes(name)) continue;
+    mod.run();
+  }
+  summary();
+}
+
+export function summary() {
+  const t = getTally();
+  say(`<h2>Summary</h2><p class="${t.fail ? 'fail' : 'pass'}">${t.pass} passed, ${t.fail} failed</p>`);
+}

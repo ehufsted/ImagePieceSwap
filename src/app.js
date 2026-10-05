@@ -1,0 +1,570 @@
+// UI. The only DOM user. All compute is in the worker (src/worker.js ->
+// src/pipeline.js); this file loads images, gathers settings, draws views and
+// writes the downloads.
+
+import { DEFAULTS, OPTIMAL_WARN, planFit, withDefaults } from './pipeline.js';
+import { pieceMapSVGs, mappingCSV } from './core/svg.js';
+import { generateSample } from './app/samples.js';
+import { schedule as animSchedule, drawFrame } from './app/animate.js';
+import { allowedTurns } from './core/turn.js';
+
+const $ = (id) => document.getElementById(id);
+const MAX_IN = 1600;          // longest side an input is reduced to on load
+const ANIM_SECONDS = 5;
+
+const SAMPLES = [
+  ['monalisa', 'Mona Lisa', 'assets/monalisa.jpg'],
+  ['starry', 'Starry Night', 'assets/starryNight.jpg'],
+  ['rhino', 'Rhino', 'assets/rhino.jpg'],
+  ['sphere', 'Sphere', null],
+  ['rings', 'Rings', null],
+  ['ramp', 'Hue ramp', null],
+];
+
+const state = {
+  images: { source: null, target: null }, // {name, canvas, data: ImageData}
+  settings: withDefaults({}),
+  view: 'result',
+  out: null,
+  canvases: null,                          // {source, target, result, recolored}
+  anim: { t: 0, playing: false, start: null, raf: 0, last: 0 },
+  turned: null,                            // {key, canvas}: the source turned for the Source view
+  layout: null,                            // last drawn view geometry, for pointer mapping
+};
+window.ips = state; // for poking at from the console / a test driver
+
+// ---------- images ----------
+
+function canvasFrom(img, w, h) {
+  const s = Math.min(1, MAX_IN / Math.max(w, h));
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w * s)); c.height = Math.max(1, Math.round(h * s));
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  return c;
+}
+
+function setImage(slot, name, canvas) {
+  const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  state.images[slot] = { name, canvas, data };
+  if (slot === 'source') resetCrop(false);
+  showSlot(slot);
+  updateNotes();
+  scheduleRun(0);
+}
+
+function loadURL(slot, name, url) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => { setImage(slot, name, canvasFrom(img, img.naturalWidth, img.naturalHeight)); resolve(true); };
+    img.onerror = () => { setStatus(`could not load ${name}`, 'bad'); resolve(false); };
+    img.src = url;
+  });
+}
+
+function loadSample(slot, id) {
+  const s = SAMPLES.find((x) => x[0] === id);
+  if (!s) return Promise.resolve(false);
+  if (s[2]) return loadURL(slot, s[1], s[2]);
+  const g = generateSample(id).color;
+  const c = document.createElement('canvas');
+  c.width = g.width; c.height = g.height;
+  c.getContext('2d').putImageData(new ImageData(g.data, g.width, g.height), 0, 0);
+  setImage(slot, s[1], c);
+  return Promise.resolve(true);
+}
+
+function loadFile(slot, file) {
+  if (!file || !file.type.startsWith('image/')) return;
+  const url = URL.createObjectURL(file);
+  loadURL(slot, file.name, url).then(() => URL.revokeObjectURL(url));
+}
+
+function showSlot(slot) {
+  const im = state.images[slot];
+  const drop = document.querySelector(`.drop[data-slot=${slot}]`);
+  const name = document.querySelector(`[data-name=${slot}]`);
+  if (!im) { drop.textContent = 'Drop or click'; name.textContent = ''; return; }
+  const t = document.createElement('canvas');
+  const s = Math.min(1, 160 / Math.max(im.canvas.width, im.canvas.height));
+  t.width = Math.round(im.canvas.width * s); t.height = Math.round(im.canvas.height * s);
+  t.getContext('2d').drawImage(im.canvas, 0, 0, t.width, t.height);
+  const img = document.createElement('img');
+  img.src = t.toDataURL();
+  drop.replaceChildren(img);
+  name.textContent = `${im.name} · ${im.canvas.width}×${im.canvas.height}`;
+  name.title = im.name;
+}
+
+let pickSlot = 'source';
+for (const drop of document.querySelectorAll('.drop')) {
+  const slot = drop.dataset.slot;
+  drop.addEventListener('click', () => { pickSlot = slot; $('file').click(); });
+  drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault(); drop.classList.remove('over');
+    loadFile(slot, e.dataTransfer.files[0]);
+  });
+}
+$('file').addEventListener('change', (e) => { loadFile(pickSlot, e.target.files[0]); e.target.value = ''; });
+
+for (const sel of document.querySelectorAll('select[data-sample]')) {
+  sel.innerHTML = '<option value="">Sample…</option>' + SAMPLES.map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
+  sel.addEventListener('change', () => { if (sel.value) loadSample(sel.dataset.sample, sel.value); sel.value = ''; });
+}
+
+$('swap').addEventListener('click', () => {
+  const { source, target } = state.images;
+  if (!source || !target) return;
+  state.images = { source: target, target: source };
+  resetCrop(false);
+  showSlot('source'); showSlot('target');
+  updateNotes();
+  scheduleRun(0);
+});
+
+// ---------- settings ----------
+
+function bindRange(id, fmt, apply) {
+  const el = $(id), val = $(`${id}Val`);
+  const upd = () => { if (val) val.textContent = fmt(+el.value); apply(+el.value); updateNotes(); scheduleRun(); };
+  el.addEventListener('input', upd);
+  if (val) val.textContent = fmt(+el.value);
+}
+const S = state.settings;
+bindRange('cols', (v) => v, (v) => { S.cols = v; });
+bindRange('rows', (v) => v, (v) => { S.rows = v; });
+bindRange('k', (v) => v, (v) => { S.k = v; });
+bindRange('zoom', (v) => v.toFixed(2), (v) => { S.crop.zoom = v; render(); });
+
+$('square').addEventListener('change', (e) => {
+  S.square = e.target.checked;
+  $('rowsRow').hidden = S.square;
+  if (!S.square) {
+    // start the free rows where the square grid had them
+    const p = plan();
+    if (p) { S.rows = p.g.rows; $('rows').value = S.rows; $('rowsVal').textContent = S.rows; }
+  }
+  updateNotes(); scheduleRun();
+});
+$('outWidth').addEventListener('change', (e) => { S.outWidth = +e.target.value; updateNotes(); scheduleRun(); });
+$('autoRotate').addEventListener('change', (e) => { S.autoRotate = e.target.checked; resetCrop(false); updateNotes(); scheduleRun(); });
+$('resetCrop').addEventListener('click', () => resetCrop(true));
+$('compare').addEventListener('change', (e) => { S.compare = e.target.value; scheduleRun(); });
+$('rotation').addEventListener('change', (e) => { S.rotation = e.target.value; updateNotes(); scheduleRun(0); });
+const CM_NOTES = {
+  meanstd: 'Mean & spread: each channel shifted and scaled to the target\'s average and contrast.',
+  hist: 'Histogram: each channel remapped so its distribution of values matches the target\'s.',
+  mkl: 'Covariance: matches the average and how the channels vary together, so color casts carry over whole instead of channel by channel.',
+  palette: 'Palette: 8 main colors of each image are paired up, and every pixel is rebuilt from the target\'s palette.',
+};
+function updateColorMatch() {
+  const cm = S.colorMatch;
+  // palette needs color: with lightness only it is unavailable
+  const palOpt = $('cmMode').querySelector('option[value=palette]');
+  palOpt.disabled = cm.lightnessOnly;
+  if (cm.lightnessOnly && cm.mode === 'palette') { cm.mode = 'hist'; $('cmMode').value = 'hist'; }
+  $('cmOptions').hidden = cm.mode === 'off';
+  $('cmSpaceRow').hidden = cm.lightnessOnly;
+  $('cmNote').textContent = cm.mode === 'off' ? '' : (cm.lightnessOnly
+    ? 'Lightness only: just the tones are matched (Lab L); each piece keeps its own colors.'
+      + (cm.mode === 'mkl' ? ' In one channel, covariance is the same as mean & spread.' : '')
+    : CM_NOTES[cm.mode]);
+}
+$('cmMode').addEventListener('change', (e) => { S.colorMatch.mode = e.target.value; updateColorMatch(); scheduleRun(); });
+$('cmSpace').addEventListener('change', (e) => { S.colorMatch.space = e.target.value; scheduleRun(); });
+$('cmLightness').addEventListener('change', (e) => { S.colorMatch.lightnessOnly = e.target.checked; updateColorMatch(); scheduleRun(); });
+$('cmStrength').addEventListener('input', (e) => {
+  S.colorMatch.strength = +e.target.value / 100;
+  $('cmStrengthVal').textContent = `${e.target.value}%`;
+  scheduleRun();
+});
+updateColorMatch();
+$('sameImage').addEventListener('change', (e) => {
+  S.sameImage = e.target.checked;
+  $('slotTarget').classList.toggle('off', S.sameImage);
+  $('swap').disabled = S.sameImage;
+  resetCrop(false); updateNotes(); scheduleRun(0);
+});
+for (const b of $('methodSeg').querySelectorAll('button')) {
+  b.addEventListener('click', () => {
+    S.method = b.dataset.method;
+    for (const o of $('methodSeg').querySelectorAll('button')) o.setAttribute('aria-pressed', String(o === b));
+    updateNotes(); scheduleRun(0);
+  });
+}
+
+function resetCrop(run = true) {
+  S.crop = { ...DEFAULTS.crop };
+  $('zoom').value = 1; $('zoomVal').textContent = '1.00';
+  render();
+  if (run) scheduleRun(0);
+}
+
+/** The grid and fit the next run will use, from the images loaded now. */
+function plan() {
+  const { source, target } = state.images;
+  if (!source || (!target && !S.sameImage)) return null;
+  const t = S.sameImage ? source.canvas : target.canvas;
+  return planFit(source.canvas.width, source.canvas.height, t.width, t.height, S);
+}
+
+function updateNotes() {
+  const p = plan();
+  if (!p) { $('gridNote').textContent = ''; $('methodNote').textContent = ''; $('rotationNote').textContent = ''; return; }
+  const g = p.g;
+  $('gridNote').textContent = `${g.cols} × ${g.rows} = ${g.n} pieces, each ${g.tw} × ${g.th} px; result ${g.W} × ${g.H} px.`;
+  const rn = $('rotationNote');
+  const { turns, limited } = allowedTurns(S.rotation, g.tw, g.th);
+  rn.textContent = limited ? 'The pieces are not square, so a quarter turn would change their shape: they turn by half turns only.'
+    : turns.length > 1 ? `Each piece may be turned (${turns.map((q) => `${90 * q}°`).join(', ')}) to fit its slot better. On the layout sheet, each number is drawn turned with its piece.`
+      : '';
+  rn.className = limited ? 'note warn' : 'note';
+  const mn = $('methodNote');
+  if (S.method === 'optimal' && g.n > OPTIMAL_WARN) {
+    mn.textContent = `Optimal with ${g.n} pieces can take many seconds (the work grows as n³: about 9 s at 2,900). Greedy is far faster.`;
+    mn.className = 'note warn';
+  } else {
+    mn.textContent = S.method === 'optimal'
+      ? 'Optimal: the arrangement with the least total difference, over all pieces at once.'
+      : 'Greedy: fills slots from the middle out, each with the best piece left. Fast; weaker toward the edges.';
+    mn.className = 'note';
+  }
+}
+
+// ---------- worker ----------
+
+let worker = null, busy = false, jobId = 0, timer = 0;
+
+function makeWorker() {
+  const w = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  w.onmessage = (ev) => {
+    const m = ev.data;
+    if (m.jobId !== jobId) return;
+    if (m.type === 'progress') setStatus(`working: ${m.stage}…`);
+    else if (m.type === 'error') { busy = false; setStatus(`error: ${m.message}`, 'bad'); console.error(m.stack); }
+    else if (m.type === 'done') { busy = false; onDone(m); }
+  };
+  w.onerror = (e) => { busy = false; setStatus(`worker error: ${e.message}`, 'bad'); };
+  return w;
+}
+
+function scheduleRun(delay = 200) {
+  clearTimeout(timer);
+  timer = setTimeout(run, delay);
+}
+
+function run() {
+  const { source, target } = state.images;
+  if (!source || (!target && !S.sameImage)) return;
+  // a long optimal run cannot be interrupted from inside: replace the worker
+  if (busy && worker) { worker.terminate(); worker = null; }
+  if (!worker) worker = makeWorker();
+  busy = true;
+  setStatus('working…');
+  worker.postMessage({
+    type: 'run', jobId: ++jobId, source: source.data,
+    target: S.sameImage ? null : target.data, settings: JSON.parse(JSON.stringify(S)),
+  });
+}
+
+function toCanvas(rgba) {
+  const c = document.createElement('canvas');
+  c.width = rgba.width; c.height = rgba.height;
+  c.getContext('2d').putImageData(new ImageData(rgba.data, rgba.width, rgba.height), 0, 0);
+  return c;
+}
+
+function onDone(out) {
+  state.out = out;
+  state.canvases = {
+    source: toCanvas(out.images.source),
+    target: toCanvas(out.images.target),
+    result: toCanvas(out.images.result),
+    recolored: out.images.recolored ? toCanvas(out.images.recolored) : null,
+  };
+  state.anim.start = animSchedule(out);
+  const recBtn = document.querySelector('#viewSeg [data-view=recolored]');
+  recBtn.hidden = !out.images.recolored;
+  if (recBtn.hidden && state.view === 'recolored') setView('result');
+  const g = out.grid, st = out.stats;
+  $('statPieces').textContent = `${g.cols} × ${g.rows} = ${g.n} pieces`;
+  $('statErr').textContent = `${st.meanError.toFixed(1)} ${st.errorUnit}`;
+  $('statMoved').textContent = `${st.moved} / ${g.n}`;
+  $('statTurnedWrap').hidden = st.turns.length < 2;
+  $('statTurned').textContent = `${st.turned} / ${g.n}`;
+  $('statTime').textContent = `${(out.timing.total / 1000).toFixed(2)} s`;
+  $('fitNote').textContent = out.notes.join(' ');
+  render();
+  setStatus('ready');
+}
+
+function setStatus(msg, cls = '') {
+  const el = $('status');
+  el.textContent = msg;
+  el.className = cls;
+}
+
+// ---------- views ----------
+
+const HINTS = {
+  source: 'Drag to move the crop · scroll to zoom',
+  target: 'The target, resampled onto the grid',
+  result: 'The source\'s pieces, rearranged',
+  compare: 'Source crop · target · result',
+  animate: 'Every piece flies from where it was cut to where it goes',
+  recolored: 'The recolored copy used for matching (not in the result)',
+};
+
+function setView(v) {
+  state.view = v;
+  for (const b of $('viewSeg').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.view === v));
+  $('animControls').hidden = v !== 'animate';
+  $('hint').textContent = HINTS[v] || '';
+  $('view').classList.toggle('drag', v === 'source');
+  if (v === 'animate') { state.anim.t = 0; play(true); } else play(false);
+  render();
+}
+for (const b of $('viewSeg').querySelectorAll('button')) b.addEventListener('click', () => setView(b.dataset.view));
+$('showGrid').addEventListener('change', render);
+$('showNumbers').addEventListener('change', render);
+
+/** Sizes the canvas for a logical w x h drawing and returns a context in logical units. */
+function prepare(w, h) {
+  const stage = $('stage');
+  const aw = Math.max(50, stage.clientWidth - 28), ah = Math.max(50, stage.clientHeight - 28);
+  const scale = Math.min(aw / w, ah / h, 4);
+  const dpr = window.devicePixelRatio || 1;
+  const c = $('view');
+  const cw = Math.max(1, Math.round(w * scale)), ch = Math.max(1, Math.round(h * scale));
+  c.style.width = `${cw}px`; c.style.height = `${ch}px`;
+  c.width = Math.round(cw * dpr); c.height = Math.round(ch * dpr);
+  const ctx = c.getContext('2d');
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
+  ctx.imageSmoothingQuality = 'high';
+  state.layout = { scale, w, h };
+  return ctx;
+}
+
+/** Grid lines over a g.W x g.H region at (ox, oy), scaled by sx, sy. */
+function drawGrid(ctx, g, ox = 0, oy = 0, sx = 1, sy = 1) {
+  const s = state.layout.scale;
+  ctx.save();
+  ctx.beginPath();
+  for (let c = 0; c <= g.cols; c++) { ctx.moveTo(ox + c * g.tw * sx, oy); ctx.lineTo(ox + c * g.tw * sx, oy + g.H * sy); }
+  for (let r = 0; r <= g.rows; r++) { ctx.moveTo(ox, oy + r * g.th * sy); ctx.lineTo(ox + g.W * sx, oy + r * g.th * sy); }
+  ctx.strokeStyle = '#000c'; ctx.lineWidth = 2 / s; ctx.stroke();
+  ctx.strokeStyle = '#fffc'; ctx.lineWidth = 1 / s; ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Piece numbers at each piece's `where` ('src' or 'dst'), underlined so their
+ * bottom shows. At 'dst' a turned piece's number turns with it, as on the
+ * layout sheet. Skipped when tiles are too small to read.
+ */
+function drawNumbers(ctx, g, pieces, where, ox = 0, oy = 0, sx = 1, sy = 1) {
+  const s = state.layout.scale;
+  const tile = Math.min(g.tw * sx, g.th * sy) * s;
+  if (tile < 12) return;
+  ctx.save();
+  ctx.font = `600 ${(0.32 * tile) / s}px system-ui, sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.lineWidth = (0.08 * tile) / s; ctx.strokeStyle = '#fff'; ctx.fillStyle = '#000';
+  ctx.lineJoin = 'round';
+  const f = (0.32 * tile) / s;
+  for (const p of pieces) {
+    const o = p[where];
+    ctx.save();
+    ctx.translate(ox + (o.x + g.tw / 2) * sx, oy + (o.y + g.th / 2) * sy);
+    if (where === 'dst' && p.rot) ctx.rotate((-Math.PI / 2) * p.rot);
+    const half = 0.3 * f * String(p.label).length;
+    ctx.strokeText(p.label, 0, 0);
+    ctx.strokeRect(-half, 0.6 * f, 2 * half, 0.1 * f);
+    ctx.fillText(p.label, 0, 0);
+    ctx.fillRect(-half, 0.6 * f, 2 * half, 0.1 * f);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/** The source turned as the fit says, cached. */
+function turnedSource(fit) {
+  const im = state.images.source;
+  const key = `${im.name}|${im.canvas.width}|${im.canvas.height}|${fit.rotate}`;
+  if (state.turned && state.turned.key === key && state.turned.img === im) return state.turned.canvas;
+  let c = im.canvas;
+  if (fit.rotate) {
+    c = document.createElement('canvas');
+    c.width = im.canvas.height; c.height = im.canvas.width;
+    const ctx = c.getContext('2d');
+    ctx.translate(0, c.height); ctx.rotate(-Math.PI / 2); // counter-clockwise, as the pipeline
+    ctx.drawImage(im.canvas, 0, 0);
+  }
+  state.turned = { key, img: im, canvas: c };
+  return c;
+}
+
+function drawSourceView() {
+  const p = plan();
+  if (!p) return;
+  const { fit, g } = p;
+  const ctx = prepare(fit.w, fit.h);
+  ctx.drawImage(turnedSource(fit), 0, 0);
+  const r = fit.rect;
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, fit.w, fit.h);
+  ctx.rect(r.x, r.y, r.w, r.h);
+  ctx.fillStyle = '#000a';
+  ctx.fill('evenodd');
+  ctx.strokeStyle = '#ababff'; ctx.lineWidth = 2 / state.layout.scale;
+  ctx.strokeRect(r.x, r.y, r.w, r.h);
+  ctx.restore();
+  const sx = r.w / g.W, sy = r.h / g.H;
+  if ($('showGrid').checked) drawGrid(ctx, g, r.x, r.y, sx, sy);
+  if ($('showNumbers').checked && state.out && sameGrid(g)) drawNumbers(ctx, g, state.out.pieces, 'src', r.x, r.y, sx, sy);
+}
+
+const sameGrid = (g) => {
+  const o = state.out && state.out.grid;
+  return o && o.cols === g.cols && o.rows === g.rows && o.tw === g.tw && o.th === g.th;
+};
+
+function drawCompare() {
+  const { grid: g } = state.out, C = state.canvases;
+  const gap = Math.round(Math.max(g.W, g.H) * 0.02);
+  const stage = $('stage');
+  const aw = stage.clientWidth - 28, ah = stage.clientHeight - 28;
+  const horiz = Math.min(aw / (3 * g.W + 2 * gap), ah / g.H) >= Math.min(aw / g.W, ah / (3 * g.H + 2 * gap));
+  const ctx = horiz ? prepare(3 * g.W + 2 * gap, g.H) : prepare(g.W, 3 * g.H + 2 * gap);
+  ctx.fillStyle = '#303030';
+  ctx.fillRect(0, 0, state.layout.w, state.layout.h);
+  [C.source, C.target, C.result].forEach((c, i) => {
+    const x = horiz ? i * (g.W + gap) : 0, y = horiz ? 0 : i * (g.H + gap);
+    ctx.drawImage(c, x, y);
+    if ($('showGrid').checked) drawGrid(ctx, g, x, y);
+  });
+}
+
+function render() {
+  const v = state.view;
+  if (v === 'source') { if (state.images.source) drawSourceView(); return; }
+  if (!state.out) return;
+  const { grid: g, pieces } = state.out, C = state.canvases;
+  if (v === 'compare') { drawCompare(); return; }
+  const ctx = prepare(g.W, g.H);
+  if (v === 'animate') {
+    drawFrame(ctx, state.out, state.anim.start, C.source, C.target, state.anim.t);
+    $('animT').value = Math.round(state.anim.t * 1000);
+    return;
+  }
+  const c = v === 'target' ? C.target : v === 'recolored' && C.recolored ? C.recolored : C.result;
+  ctx.drawImage(c, 0, 0);
+  if ($('showGrid').checked) drawGrid(ctx, g);
+  if ($('showNumbers').checked) drawNumbers(ctx, g, pieces, v === 'recolored' ? 'src' : 'dst');
+}
+
+new ResizeObserver(() => render()).observe($('stage'));
+
+// ---------- crop by pointer (Source view) ----------
+
+let drag = null;
+$('view').addEventListener('pointerdown', (e) => {
+  if (state.view !== 'source' || !plan()) return;
+  drag = { x: e.clientX, y: e.clientY, fit: plan().fit };
+  try { $('view').setPointerCapture(e.pointerId); } catch { /* synthetic events have no live pointer */ }
+});
+$('view').addEventListener('pointermove', (e) => {
+  if (!drag) return;
+  const s = state.layout.scale, f = drag.fit;
+  const x = Math.min(f.w - f.rect.w, Math.max(0, f.rect.x + (e.clientX - drag.x) / s));
+  const y = Math.min(f.h - f.rect.h, Math.max(0, f.rect.y + (e.clientY - drag.y) / s));
+  S.crop.cx = (x + f.rect.w / 2) / f.w;
+  S.crop.cy = (y + f.rect.h / 2) / f.h;
+  render();
+});
+const endDrag = () => { if (drag) { drag = null; scheduleRun(100); } };
+$('view').addEventListener('pointerup', endDrag);
+$('view').addEventListener('pointercancel', endDrag);
+$('view').addEventListener('wheel', (e) => {
+  if (state.view !== 'source' || !plan()) return;
+  e.preventDefault();
+  const f = plan().fit;
+  // keep the crop's center where it is now (it may have been slid inside the edges)
+  S.crop.cx = (f.rect.x + f.rect.w / 2) / f.w;
+  S.crop.cy = (f.rect.y + f.rect.h / 2) / f.h;
+  S.crop.zoom = Math.min(4, Math.max(1, S.crop.zoom * Math.exp(-e.deltaY * 0.0015)));
+  $('zoom').value = S.crop.zoom; $('zoomVal').textContent = S.crop.zoom.toFixed(2);
+  render();
+  scheduleRun(250);
+}, { passive: false });
+
+// ---------- animation ----------
+
+function play(on) {
+  const a = state.anim;
+  a.playing = on;
+  $('animPlay').innerHTML = on ? '&#10074;&#10074; Pause' : '&#9654; Play';
+  cancelAnimationFrame(a.raf);
+  if (!on) return;
+  if (a.t >= 1) a.t = 0;
+  a.last = performance.now();
+  const step = (now) => {
+    a.t = Math.min(1, a.t + (now - a.last) / 1000 / ANIM_SECONDS);
+    a.last = now;
+    render();
+    if (a.t < 1 && a.playing) a.raf = requestAnimationFrame(step);
+    else play(false);
+  };
+  a.raf = requestAnimationFrame(step);
+}
+$('animPlay').addEventListener('click', () => play(!state.anim.playing));
+$('animT').addEventListener('input', (e) => { play(false); state.anim.t = +e.target.value / 1000; render(); });
+
+// ---------- downloads ----------
+
+function download(name, blob) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+const baseName = () => {
+  const n = (s) => (s ? s.name.replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '_') : 'image');
+  return S.sameImage ? `${n(state.images.source)}_shuffled` : `${n(state.images.source)}_to_${n(state.images.target)}`;
+};
+
+$('exportPng').addEventListener('click', () => {
+  if (!state.out) return;
+  state.canvases.result.toBlob((b) => download(`${baseName()}.png`, b), 'image/png');
+});
+$('exportCsv').addEventListener('click', () => {
+  if (!state.out) return;
+  download(`${baseName()}_mapping.csv`, new Blob([mappingCSV(state.out.pieces)], { type: 'text/csv' }));
+});
+function svgs() {
+  return pieceMapSVGs(state.out.grid, state.out.pieces, {
+    widthMm: Math.max(20, +$('printMm').value || 200),
+    sourceHref: state.canvases.source.toDataURL('image/png'),
+    layoutHref: state.canvases.result.toDataURL('image/png'),
+  });
+}
+$('exportSrcSvg').addEventListener('click', () => {
+  if (!state.out) return;
+  download(`${baseName()}_cut_sheet.svg`, new Blob([svgs().source], { type: 'image/svg+xml' }));
+});
+$('exportLayoutSvg').addEventListener('click', () => {
+  if (!state.out) return;
+  download(`${baseName()}_layout.svg`, new Blob([svgs().layout], { type: 'image/svg+xml' }));
+});
+
+// ---------- start ----------
+
+setView('result');
+Promise.all([loadSample('source', 'monalisa'), loadSample('target', 'starry')]);
