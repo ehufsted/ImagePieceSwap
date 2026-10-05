@@ -200,6 +200,10 @@ for (const b of $('methodSeg').querySelectorAll('button')) {
 }
 
 const isFree = () => S.layout === 'freeform';
+const isQuad = () => S.layout === 'quadtree';
+bindRange('qCols', (v) => v, (v) => { S.quad.cols = v; });
+bindRange('qLevels', (v) => v, (v) => { S.quad.levels = v; });
+bindRange('qPieces', (v) => v, (v) => { S.quad.pieces = v; });
 const FF = S.freeform;
 bindRange('ffPieces', (v) => v, (v) => { FF.pieces = v; });
 bindRange('ffFollow', (v) => `${v}%`, (v) => { FF.follow = v / 100; });
@@ -221,7 +225,7 @@ $('printMm').addEventListener('change', (e) => {
 function applyLayout() {
   const free = isFree();
   for (const b of $('layoutSeg').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.layout === S.layout));
-  $('gridGroup').hidden = free; $('freeGroup').hidden = !free;
+  $('gridGroup').hidden = S.layout !== 'grid'; $('quadGroup').hidden = !isQuad(); $('freeGroup').hidden = !free;
   $('cropSection').hidden = free;
   for (const id of ['methodRow', 'kRow', 'rotationRow', 'methodNote', 'rotationNote']) $(id).hidden = free;
   $('sameImageRow').hidden = free;
@@ -260,7 +264,14 @@ function updateNotes() {
   const p = plan();
   if (!p) { $('gridNote').textContent = ''; $('methodNote').textContent = ''; $('rotationNote').textContent = ''; return; }
   const g = p.g;
-  $('gridNote').textContent = `${g.cols} × ${g.rows} = ${g.n} pieces, each ${g.tw} × ${g.th} px; result ${g.W} × ${g.H} px.`;
+  if (g.quad) {
+    const max = g.n * 4 ** S.quad.levels, n = Math.min(max, Math.max(g.n, S.quad.pieces));
+    $('gridNote').textContent = `Base ${g.cols} × ${g.rows} squares of ${g.tw} px, down to ${g.tw >> S.quad.levels} px: ` +
+      `${g.n} to ${max} pieces, about ${n} asked; result ${g.W} × ${g.H} px.`;
+    g.n = n;
+  } else {
+    $('gridNote').textContent = `${g.cols} × ${g.rows} = ${g.n} pieces, each ${g.tw} × ${g.th} px; result ${g.W} × ${g.H} px.`;
+  }
   const rn = $('rotationNote');
   const { turns, limited } = allowedTurns(S.rotation, g.tw, g.th);
   rn.textContent = limited ? 'The pieces are not square, so a quarter turn would change their shape: they turn by half turns only.'
@@ -357,6 +368,11 @@ function onDone(out) {
     $('statPieces').className = st.placed < g.n ? 'warn' : '';
     $('statMoved').textContent = `${Math.round(100 * st.sourceUsed)}%`;
     $('statTurnedWrap').hidden = st.angles < 2;
+  } else if (out.mode === 'quadtree') {
+    $('statPieces').textContent = `${g.n} pieces in ${out.classes.length} sizes`;
+    $('statPieces').className = '';
+    $('statMoved').textContent = `${st.moved} / ${g.n}`;
+    $('statTurnedWrap').hidden = st.turns.length < 2;
   } else {
     $('statPieces').textContent = `${g.cols} × ${g.rows} = ${g.n} pieces`;
     $('statPieces').className = '';
@@ -468,6 +484,52 @@ function drawNumbers(ctx, g, pieces, where, ox = 0, oy = 0, sx = 1, sy = 1) {
   ctx.restore();
 }
 
+/** Quadtree: each piece's square at `where` ('src' or 'dst'), mapped by (ox, oy, sx, sy). */
+function drawSquares(ctx, pieces, where, ox = 0, oy = 0, sx = 1, sy = 1) {
+  const s = state.layout.scale;
+  ctx.save();
+  ctx.beginPath();
+  for (const p of pieces) ctx.rect(ox + p[where].x * sx, oy + p[where].y * sy, p.w * sx, p.h * sy);
+  ctx.strokeStyle = '#000c'; ctx.lineWidth = 2 / s; ctx.stroke();
+  ctx.strokeStyle = '#fffc'; ctx.lineWidth = 1 / s; ctx.stroke();
+  ctx.restore();
+}
+
+/** Quadtree: numbers sized to each piece (skipped where too small to read), turned with it at 'dst'. */
+function drawSquareNumbers(ctx, pieces, where, ox = 0, oy = 0, sx = 1, sy = 1) {
+  const s = state.layout.scale;
+  ctx.save();
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#fff'; ctx.fillStyle = '#000';
+  for (const p of pieces) {
+    const tile = p.w * sx * s;
+    if (tile < 12) continue;
+    const f = (0.32 * tile) / s;
+    ctx.font = `600 ${f}px system-ui, sans-serif`;
+    ctx.lineWidth = 0.25 * f;
+    ctx.save();
+    ctx.translate(ox + (p[where].x + p.w / 2) * sx, oy + (p[where].y + p.h / 2) * sy);
+    if (where === 'dst' && p.rot) ctx.rotate((-Math.PI / 2) * p.rot);
+    const half = 0.3 * f * String(p.label).length;
+    ctx.strokeText(p.label, 0, 0); ctx.strokeRect(-half, 0.6 * f, 2 * half, 0.1 * f);
+    ctx.fillText(p.label, 0, 0); ctx.fillRect(-half, 0.6 * f, 2 * half, 0.1 * f);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/** Grid lines or quadtree squares, and numbers, as the result in hand needs. */
+function overlays(ctx, g, where, ox = 0, oy = 0, sx = 1, sy = 1, numbers = true) {
+  const out = state.out;
+  if (out && out.mode === 'quadtree') {
+    if ($('showGrid').checked) drawSquares(ctx, out.pieces, where, ox, oy, sx, sy);
+    if (numbers && $('showNumbers').checked) drawSquareNumbers(ctx, out.pieces, where, ox, oy, sx, sy);
+    return;
+  }
+  if ($('showGrid').checked) drawGrid(ctx, g, ox, oy, sx, sy);
+  if (numbers && out && $('showNumbers').checked) drawNumbers(ctx, g, out.pieces, where, ox, oy, sx, sy);
+}
+
 /** The source turned as the fit says, cached. */
 function turnedSource(fit) {
   const im = state.images.source;
@@ -502,13 +564,14 @@ function drawSourceView() {
   ctx.strokeRect(r.x, r.y, r.w, r.h);
   ctx.restore();
   const sx = r.w / g.W, sy = r.h / g.H;
-  if ($('showGrid').checked) drawGrid(ctx, g, r.x, r.y, sx, sy);
-  if ($('showNumbers').checked && state.out && sameGrid(g)) drawNumbers(ctx, g, state.out.pieces, 'src', r.x, r.y, sx, sy);
+  if (state.out && sameGrid(g)) overlays(ctx, state.out.grid, 'src', r.x, r.y, sx, sy);
+  else if ($('showGrid').checked && !g.quad) drawGrid(ctx, g, r.x, r.y, sx, sy);
 }
 
 const sameGrid = (g) => {
   const o = state.out && state.out.grid;
-  return o && o.cols === g.cols && o.rows === g.rows && o.tw === g.tw && o.th === g.th;
+  if (!o || !!o.quad !== !!g.quad) return false;
+  return o.cols === g.cols && o.rows === g.rows && (o.quad ? o.base === g.tw : o.tw === g.tw && o.th === g.th);
 };
 
 function drawCompare() {
@@ -523,7 +586,7 @@ function drawCompare() {
   [C.source, C.target, C.result].forEach((c, i) => {
     const x = horiz ? i * (g.W + gap) : 0, y = horiz ? 0 : i * (g.H + gap);
     ctx.drawImage(c, x, y);
-    if ($('showGrid').checked) drawGrid(ctx, g, x, y);
+    overlays(ctx, g, i === 0 ? 'src' : 'dst', x, y, 1, 1, false);
   });
 }
 
@@ -580,10 +643,10 @@ function renderFree() {
 function render() {
   const v = state.view;
   if (isFree()) { renderFree(); return; }
-  if (state.out && state.out.mode !== 'grid') return;
+  if (state.out && state.out.mode !== S.layout) return;
   if (v === 'source') { if (state.images.source) drawSourceView(); return; }
   if (!state.out) return;
-  const { grid: g, pieces } = state.out, C = state.canvases;
+  const { grid: g } = state.out, C = state.canvases;
   if (v === 'compare') { drawCompare(); return; }
   const ctx = prepare(g.W, g.H);
   if (v === 'animate') {
@@ -593,8 +656,7 @@ function render() {
   }
   const c = v === 'target' ? C.target : v === 'recolored' && C.recolored ? C.recolored : C.result;
   ctx.drawImage(c, 0, 0);
-  if ($('showGrid').checked) drawGrid(ctx, g);
-  if ($('showNumbers').checked) drawNumbers(ctx, g, pieces, v === 'recolored' ? 'src' : 'dst');
+  overlays(ctx, g, v === 'recolored' ? 'src' : 'dst');
 }
 
 new ResizeObserver(() => render()).observe($('stage'));

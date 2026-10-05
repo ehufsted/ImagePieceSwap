@@ -195,6 +195,30 @@ source is a slab they are cut from, with waste.
 - **When the source is too small**, pieces that fit nowhere are left out,
   black in the result, and the app says how many.
 
+## Quadtree pieces
+
+- **The split comes from the target alone** (`src/quadtree.js`). Both images
+  are cut with it, so each size class is a set of interchangeable squares,
+  and each class is solved on its own by the grid mode's solvers. That
+  covers optimal or greedy, every turn (the squares make quarter turns
+  always possible), and same-image mode. A class of one piece cannot
+  move, and the test allows for that.
+- **Greedy splitting by gain.** The cell whose split most reduces the
+  target's squared error about cell means (in Lab) goes next, until the
+  piece count is reached or every cell is at the deepest level. Errors come
+  in constant time from summed-area tables, and ties go to the earlier cell.
+  A flat cell's gain is clamped at 0: rounding made it −1e-12, so flat cells
+  never split even when asked to.
+- **Whole pixels at every level:** `gridFor` rounds the base tile to a
+  multiple of 2^levels, so every square has an integer size and position.
+- **Thumbnails** are k×k area averages of each square, whatever its size, so
+  comparisons within a class are like for like. k never exceeds the square's
+  own size.
+- **The harness** checks that the split covers every pixel exactly once, that
+  detail draws the small squares (all 32 smallest landed in the noisy half
+  of a half-flat test image), and that a copy shuffled and turned within each
+  class is rebuilt exactly by both solvers.
+
 ## The piece model
 
 `pieces.buildPieces` gives every source tile `{src, dst, w, h, outline, rot,

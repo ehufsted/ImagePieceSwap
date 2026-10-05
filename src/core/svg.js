@@ -23,7 +23,7 @@ function gridPath(g) {
   return parts.join('');
 }
 
-function sheet(g, widthMm, { href, opacity, labels, title }) {
+function sheet(g, widthMm, { href, opacity, labels, title, rects = null }) {
   const heightMm = (widthMm * g.H) / g.W;
   const pxPerMm = g.W / widthMm;
   const font = Math.max(1, 0.32 * Math.min(g.tw, g.th));
@@ -38,14 +38,18 @@ function sheet(g, widthMm, { href, opacity, labels, title }) {
     out.push(`<image x="0" y="0" width="${g.W}" height="${g.H}" preserveAspectRatio="none" ` +
       `opacity="${opacity}" href="${esc(href)}" xlink:href="${esc(href)}"/>`);
   }
-  out.push(`<path d="${gridPath(g)}" fill="none" stroke="#000" stroke-width="${line}"/>`);
+  const cut = rects ? rects.map(([x, y, w, h]) => `M${x} ${y}h${w}v${h}h${-w}Z`).join('') : gridPath(g);
+  out.push(`<path d="${cut}" fill="none" stroke="#000" stroke-width="${line}"/>`);
   out.push(`<g font-family="sans-serif" font-size="${r3(font)}" text-anchor="middle" dominant-baseline="central" ` +
     `fill="#000" stroke="#fff" stroke-width="${r3(font * 0.18)}" paint-order="stroke">`);
-  const bar = (label) => r3(font * 0.3 * String(label).length);
-  for (const [x, y, label, rot] of labels) {
+  for (const [x, y, label, rot, size] of labels) {
+    // quadtree pieces carry their own size; grid pieces share the sheet's font
+    const f = size ? Math.max(1, 0.32 * size) : font;
     const t = rot ? ` transform="rotate(${-90 * rot} ${r3(x)} ${r3(y)})"` : '';
-    out.push(`<g${t}><text x="${r3(x)}" y="${r3(y)}">${label}</text>` +
-      `<path d="M${r3(x - bar(label))} ${r3(y + font * 0.6)}h${r3(2 * bar(label))}" stroke-width="${r3(font * 0.1)}" stroke="#000" paint-order="normal"/></g>`);
+    const fs = size ? ` font-size="${r3(f)}" stroke-width="${r3(f * 0.18)}"` : '';
+    const b = r3(f * 0.3 * String(label).length);
+    out.push(`<g${t}${fs}><text x="${r3(x)}" y="${r3(y)}">${label}</text>` +
+      `<path d="M${r3(x - b)} ${r3(y + f * 0.6)}h${r3(2 * b)}" stroke-width="${r3(f * 0.1)}" stroke="#000" paint-order="normal"/></g>`);
   }
   out.push('</g></svg>');
   return out.join('\n');
@@ -58,15 +62,18 @@ function sheet(g, widthMm, { href, opacity, labels, title }) {
  * @returns {{source:string, layout:string}}
  */
 export function pieceMapSVGs(g, pieces, { widthMm = 200, sourceHref = null, layoutHref = null } = {}) {
-  const at = (o) => [o.x + g.tw / 2, o.y + g.th / 2];
+  // grid pieces share one size; quadtree pieces each have their own
+  const at = (o, p) => [o.x + p.w / 2, o.y + p.h / 2];
+  const own = g.quad ? (p) => p.w : () => 0;
+  const rects = (key) => (g.quad ? pieces.map((p) => [p[key].x, p[key].y, p.w, p.h]) : null);
   return {
     source: sheet(g, widthMm, {
-      href: sourceHref, opacity: 1, title: 'Source: cut along the lines',
-      labels: pieces.map((p) => [...at(p.src), p.label, 0]),
+      href: sourceHref, opacity: 1, title: 'Source: cut along the lines', rects: rects('src'),
+      labels: pieces.map((p) => [...at(p.src, p), p.label, 0, own(p)]),
     }),
     layout: sheet(g, widthMm, {
-      href: layoutHref, opacity: 0.3, title: 'Layout: place each numbered piece here',
-      labels: pieces.map((p) => [...at(p.dst), p.label, p.rot || 0]),
+      href: layoutHref, opacity: 0.3, title: 'Layout: place each numbered piece here', rects: rects('dst'),
+      labels: pieces.map((p) => [...at(p.dst, p), p.label, p.rot || 0, own(p)]),
     }),
   };
 }
@@ -76,6 +83,13 @@ export function pieceMapSVGs(g, pieces, { widthMm = 200, sourceHref = null, layo
  * far it is turned counter-clockwise, and its match error (p.error).
  */
 export function mappingCSV(pieces) {
+  if (pieces.length && pieces[0].level !== undefined) {   // quadtree: sizes vary, so positions in pixels
+    const q = ['piece,size_px,src_x_px,src_y_px,dst_x_px,dst_y_px,turn_ccw_deg,error'];
+    for (const p of pieces) {
+      q.push([p.label, p.w, p.src.x, p.src.y, p.dst.x, p.dst.y, 90 * (p.rot || 0), (p.error ?? 0).toFixed(3)].join(','));
+    }
+    return q.join('\n') + '\n';
+  }
   const rows = ['piece,src_col,src_row,dst_col,dst_row,turn_ccw_deg,error'];
   for (const p of pieces) {
     rows.push([p.label, p.src.c + 1, p.src.r + 1, p.dst.c + 1, p.dst.r + 1, 90 * (p.rot || 0),

@@ -15,6 +15,7 @@ import * as fft from './core.fft.js';
 import * as seg from './core.segment.js';
 import * as slab from './core.slab.js';
 import * as freeform from './freeform.js';
+import * as quadtree from './quadtree.js';
 
 export const SECTIONS = [
   ['core.color', color],
@@ -30,6 +31,7 @@ export const SECTIONS = [
   ['core.segment', seg],
   ['core.slab', slab],
   ['freeform', freeform],
+  ['quadtree', quadtree],
 ];
 
 /** Headless: run every section (or those named) synchronously. */

@@ -85,6 +85,8 @@
   .seg button { border: 0; border-radius: 0; padding: 4px 10px; }
   .seg button[aria-pressed=true] { background: var(--accent); color: #10131a; font-weight: 600; }
   .seg button[hidden] { display: none; }
+  #layoutSeg { flex: 1 1 auto; }
+  #layoutSeg button { flex: 1 1 0; }
   label.check { color: var(--dim); display: flex; align-items: center; gap: 5px; cursor: pointer; margin: 6px 0; }
   label.check[hidden] { display: none; }
   .stage {
@@ -180,9 +182,9 @@
       <summary>Pieces</summary>
       <div class="body">
         <div class="row">
-          <label>Shape</label>
-          <div class="seg" id="layoutSeg">
+          <div class="seg" id="layoutSeg" title="The shape of the pieces">
             <button data-layout="grid" aria-pressed="true">Grid</button>
+            <button data-layout="quadtree" aria-pressed="false">Quadtree</button>
             <button data-layout="freeform" aria-pressed="false">Freeform</button>
           </div>
         </div>
@@ -198,6 +200,24 @@
           <input type="range" id="rows" min="2" max="120" step="1" value="18">
           <span class="val" id="rowsVal">18</span>
         </div>
+        </div>
+        <div class="group" id="quadGroup" hidden>
+          <div class="row">
+            <label for="qCols">Base columns</label>
+            <input type="range" id="qCols" min="1" max="40" step="1" value="8">
+            <span class="val" id="qColsVal">8</span>
+          </div>
+          <div class="row">
+            <label for="qLevels">Levels</label>
+            <input type="range" id="qLevels" min="1" max="5" step="1" value="3">
+            <span class="val" id="qLevelsVal">3</span>
+          </div>
+          <div class="row">
+            <label for="qPieces">Pieces</label>
+            <input type="range" id="qPieces" min="1" max="2000" step="1" value="200">
+            <span class="val" id="qPiecesVal">200</span>
+          </div>
+          <p class="note">Big squares where the target is flat, small ones where it is detailed: the base grid's squares are split into four, again and again, wherever that helps the target most, until there are as many pieces as asked. Both images are cut the same way, and pieces swap only with pieces of their own size.</p>
         </div>
         <div class="group" id="freeGroup" hidden>
           <div class="row">

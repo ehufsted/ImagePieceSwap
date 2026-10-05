@@ -21,11 +21,13 @@ import { solveGreedy, solveOptimal } from './core/assign.js';
 import { buildPieces } from './core/pieces.js';
 import { allowedTurns, turnThumbs } from './core/turn.js';
 import { runFreeform, FREEFORM_DEFAULTS } from './freeform.js';
+import { quadSplit, matchQuadtree, QUAD_DEFAULTS } from './quadtree.js';
 import { assemble } from './core/assemble.js';
 
 export const DEFAULTS = {
-  layout: 'grid',        // 'grid' | 'freeform' (cut from an oversized source)
+  layout: 'grid',        // 'grid' | 'quadtree' | 'freeform' (cut from an oversized source)
   freeform: { ...FREEFORM_DEFAULTS },
+  quad: { ...QUAD_DEFAULTS },
   printMm: 200,          // print width of the result, for the SVGs and the kerf
   cols: 24,
   rows: 24,
@@ -59,7 +61,8 @@ function lightness(data) {
 export function withDefaults(settings = {}) {
   return { ...DEFAULTS, ...settings, crop: { ...DEFAULTS.crop, ...(settings.crop || {}) },
     colorMatch: { ...DEFAULTS.colorMatch, ...(settings.colorMatch || {}) },
-    freeform: { ...DEFAULTS.freeform, ...(settings.freeform || {}) } };
+    freeform: { ...DEFAULTS.freeform, ...(settings.freeform || {}) },
+    quad: { ...DEFAULTS.quad, ...(settings.quad || {}) } };
 }
 
 /**
@@ -109,6 +112,7 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
 
   onProgress('comparing');
   const A = thumbnails(matchSrc, g, s.k), B = thumbnails(tgtWork, g, s.k);
+  if (s.layout === 'quadtree') return finishQuadtree(srcWork, tgtWork, matchSrc, g, fit, s, timing, lap, onProgress);
   const lum = s.compare === 'lum';
   const Ad = s.compare === 'rgb' ? A.data : toSpace(A.data, 'lab');
   const Bd = s.compare === 'rgb' ? B.data : toSpace(B.data, 'lab');
@@ -158,6 +162,51 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
       turned,
       turns,
       thumb: { kx: A.kx, ky: A.ky },
+    },
+    images: {
+      source: toRGBA(srcWork),
+      target: toRGBA(tgtWork),
+      result: toRGBA(result),
+      recolored: matchSrc === srcWork ? null : toRGBA(matchSrc),
+    },
+    notes,
+    timing,
+  };
+}
+
+/** The quadtree layout's matching and assembly, after the shared fit and recolor. */
+function finishQuadtree(srcWork, tgtWork, matchSrc, g, fit, s, timing, lap, onProgress) {
+  onProgress('splitting');
+  const lab = toSpace(tgtWork.data, 'lab');
+  const rects = quadSplit(lab, g.W, g.H, { tile: g.tw, cols: g.cols, rows: g.rows, levels: s.quad.levels, pieces: s.quad.pieces });
+  lap('split');
+  const { pieces, classes } = matchQuadtree(matchSrc, tgtWork, rects, g.W, g.H, s, { onProgress });
+  lap('assign');
+  onProgress('assembling');
+  const scale = s.compare === 'rgb' ? 255 : UNIT_LAB_DE;
+  let moved = 0, turned = 0;
+  for (const p of pieces) {
+    p.error = Math.sqrt(p.cost / p.d) * scale;
+    if (p.src.x !== p.dst.x || p.src.y !== p.dst.y) moved++;
+    if (p.rot) turned++;
+  }
+  const result = assemble(srcWork, g, pieces);
+  lap('assemble');
+  const notes = [];
+  if (fit.rotate) notes.push('Source turned a quarter to match the target\'s orientation.');
+  notes.push(`Sizes: ${classes.map((c) => `${c.count} × ${c.size} px`).join(', ')}.`);
+  return {
+    mode: 'quadtree',
+    grid: { ...g, n: pieces.length, tw: Math.min(...classes.map((c) => c.size)), th: Math.min(...classes.map((c) => c.size)), base: g.tw },
+    fit,
+    settings: s,
+    pieces,
+    classes,
+    stats: {
+      meanError: pieces.reduce((a, p) => a + p.error, 0) / pieces.length,
+      errorUnit: { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
+      moved, turned,
+      turns: allowedTurns(s.rotation, 2, 2).turns,
     },
     images: {
       source: toRGBA(srcWork),

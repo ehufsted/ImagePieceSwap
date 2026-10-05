@@ -20,9 +20,17 @@ browsers block its ES modules. Any static server works.
   image to make. Drop or click to load either one, or pick a sample. ⇄ swaps
   them. *Same image* rearranges an image into itself, and no piece may stay
   where it was.
-- **Pieces: Grid or Freeform.**
+- **Pieces: Grid, Quadtree or Freeform.**
   - *Grid* cuts both images into the same equal pieces and swaps them
     (everything below about the grid, crop and matching).
+  - *Quadtree* starts from a grid of big squares (*Base columns*) and splits
+    squares into four wherever that helps the target most, up to *Levels*
+    times, until there are about *Pieces* of them. Flat areas get big
+    pieces, detailed areas small ones. Both images are cut the same way, and
+    pieces swap only with pieces of their own size. The crop, matching,
+    rotation and color match work as in Grid mode. The piece map draws each
+    square, with its number sized to it; the CSV gives sizes and positions in
+    pixels.
   - *Freeform* follows the reference script `unevenPatchesWithRotation.m`.
     The target is split into irregular pieces along its own edges, and each
     piece is cut from wherever it fits best in the source, at any multiple of
@@ -118,6 +126,7 @@ See `docs/architecture.md`.
 
 ## Planned
 
-- Quadtree pieces: big squares where the target is flat, small ones where it
-  is detailed, swapped within each size.
 - Free rotation for grid pieces.
+- Ideas still open for freeform shapes: Escher-style curved squares (every
+  piece still fits every slot), hexagons and triangles, seams cut where the
+  images agree (image quilting).
