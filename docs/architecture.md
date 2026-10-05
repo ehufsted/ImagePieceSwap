@@ -12,7 +12,11 @@ core/      color (sRGB, unit Lab), raster (RGB float rasters, resampling,
            order), turn (quarter turns), paletteSwap (the color-match port),
            assign (cost, greedy, Hungarian), pieces (the piece model),
            assemble, svg (piece map + CSV)
-pipeline.js  the whole chain; imports core/ only
+           fft (radix-2, 1-D and 2-D), segment (the target split into freeform
+           pieces), slab (the FFT placement search), edt and contour (copied
+           from HalftoneCuttable: exact distance transform; traced, oriented
+           outlines)
+pipeline.js  the whole chain; imports core/ only; freeform.js for that layout
 worker.js  wraps pipeline.js
 app.js     UI; the only DOM user. app/animate.js draws the Animate view,
            app/samples.js makes the procedural samples (copied)
@@ -139,6 +143,123 @@ piece is the same size and any piece fits any slot.
 - **For the hand-made version,** every number is underlined. The layout
   sheet draws each number turned with its piece; the cut sheet keeps them
   upright.
+
+## Freeform pieces (cut from a slab)
+
+`unevenPatchesWithRotation.m`'s approach: the TARGET decides the pieces, and the
+source is a slab they are cut from, with waste.
+
+- **Segmentation** (`core/segment.js`) is SLIC: k-means on (x, y, L*, a*, b*)
+  from a grid of seeds, `D² = ΔE² + m²(ds/S)²`. *Follow edges* sets m from 45
+  (compact) down to 8. A sweep showed that much below 8, pixel noise outweighs
+  position: on an 11 ΔE edge with noise, m = 2 straddled it as often as
+  compact pieces did, and m = 8 never did. The reference's blurred-indicator
+  argmax smooths outlines. Then every piece is made ONE 4-connected region
+  (stray parts join the neighbor they share the most border with), and
+  pieces under a fifth of the average size are merged away. Labels are
+  upsampled to full size by the same blurred indicators read bilinearly, and
+  repaired again, so outlines are smooth curves rather than staircases of
+  work pixels.
+- **Search, by convolution** (`core/slab.js`), not the reference's random
+  perturbation. For a piece at angle θ, the masked difference at every source
+  position is `corr(ΣS², M) − 2Σ corr(S_c, M·T_c) + Σ M|T|²`. That takes one
+  pass of FFT correlations per angle, with two real kernels packed into each
+  complex transform, and two real results unpacked from one inverse. Overlap
+  with used source is one more correlation and must be 0. Candidates are local
+  minima, so a list of 24 holds distinct places. The harness checks it against
+  the direct sum, and plants pieces in a source: at 90° steps each is found at
+  its exact place and turn with score 0, and at 30° steps within a pixel.
+- **Coarse to fine.** The FFTs run on a half-size source, then each candidate
+  is refined at full search resolution by the direct difference over ±2 px.
+  Together with copying columns to a contiguous buffer in `fft2` (a 256×512
+  transform: 16.5 → 5.0 ms), this took 60 pieces at 15° steps from 99 s to
+  11 s, with the mean error unchanged (19.2 vs 19.3/255).
+- **Geometry.** A piece's center c is its centroid snapped to a pixel center;
+  a placement maps target p to source `q = u + R(θ)(p − c)`. Unturned and
+  quarter-turned pieces therefore copy source pixels exactly (tested), and
+  other angles read bilinearly. The output is a whole multiple f of the
+  search resolution, so work and full-size placements agree exactly.
+- **No overlap, kerf included, by construction.** The search runs at work
+  resolution with the used area grown by one work pixel plus the kerf. That
+  margin only prunes. Each candidate is then checked at FULL resolution: its
+  footprint (every source pixel whose center maps back into the piece, so it
+  has no holes, unlike forward mapping) must miss a keep-out map of used
+  source grown by the kerf. The first candidate that passes is taken, with up
+  to 240 tried. The harness recomputes every footprint independently and
+  checks no pixel is shared, and with a 3 px kerf at 30° steps that every
+  two pieces are more than 3 px apart.
+- **Cut paths** come from each piece's signed distance to its pixel-edge
+  boundary, contoured (HalftoneCuttable's marching squares) at 0 for the
+  layout and at kerf/2 for the cut sheet. The piece then comes out exactly
+  its size after the beam's width. Areas match the pixel count within 4%.
+- **When the source is too small**, pieces that fit nowhere are left out,
+  black in the result, and the app says how many.
+- **Minimum width** (`segment.enforceMinWidth`). Each piece is opened with a
+  disc of radius r = minWidth/2. Pixels more than r/2 beyond the opened shape
+  are too thin: necks, spikes, and corners sharper than about 70°. A
+  square's corner, which loses 0.41 r to any opening, is not. Only counting
+  "removed by the opening" flagged every corner, and 484 of 2,400 pixels
+  in the test case. Thin pixels go to the neighboring piece, spreading in
+  from it, which fills a spike's sides or cuts a neck. Then the pieces are
+  repaired (a cut neck's far lobe joins a neighbor) and it repeats. A nook
+  where two pieces meet the image's edge can flip back and forth between
+  them, so a few pixels may remain (4 of 484 in the test); the app reports
+  them.
+- **Improve** lifts the worst 15% of pieces, one at a time, into their best
+  spot with nothing else in the way. Whatever is in the way (pieces whose
+  source, grown by the kerf, the new spot touches; at most 3) is lifted and
+  placed again, and the move is kept only if the total difference of all of
+  them falls. The used maps are rebuilt from the pieces after each lift.
+  Measured: it matters only when pieces compete for the source.
+- **Parallel search.** Placement is a generator that YIELDS each FFT search.
+  `runFreeform` answers in this thread (the harness's path); the app's worker
+  answers through `searchPool.js`, which deals the angles round-robin to up to
+  4 helper workers and merges their lists. Each angle's local minima do not
+  depend on the others, so the merged list is exactly the single list (same
+  places, same order: the harness checks it). In the app, the pool's result
+  matched the single-thread run in every pixel and placement, in 3.75 s
+  against 11.3 s.
+
+## The cut sheet: one model, two formats
+
+`core/cutsheet.js` builds the cut sheet once (what is printed, cut, and
+engraved), and `svg.cutSheetSVG` and `dxf.cutSheetDXF` both draw it, so the
+two cannot disagree. The SVG groups `print`, `cut` (red hairline) and
+`engrave` (black) are what laser software reads as layers. The DXF has layers
+CUT and ENGRAVE, with y flipped (DXF's y runs up). The same flip negates
+every text angle; the harness reads the file back and checks both.
+
+**Kerf on grid and quadtree sheets.** Neighbors there share an edge, so a beam
+k wide along it would take k/2 from each. Instead the sheet spaces the pieces
+k apart. Each piece is printed with k/2 of its real neighbors' pixels as bleed
+(a clip of the one source image, not a copy), and the cut runs down the middle
+of each gap. A grid's cuts stay straight lines through the whole sheet, one
+per gap. The harness measures every tile edge at exactly k/2 from its cut, and
+checks that no two quadtree cut rectangles overlap.
+
+## Quadtree pieces
+
+- **The split comes from the target alone** (`src/quadtree.js`). Both images
+  are cut with it, so each size class is a set of interchangeable squares,
+  and each class is solved on its own by the grid mode's solvers. That
+  covers optimal or greedy, every turn (the squares make quarter turns
+  always possible), and same-image mode. A class of one piece cannot
+  move, and the test allows for that.
+- **Greedy splitting by gain.** The cell whose split most reduces the
+  target's squared error about cell means (in Lab) goes next, until the
+  piece count is reached or every cell is at the deepest level. Errors come
+  in constant time from summed-area tables, and ties go to the earlier cell.
+  A flat cell's gain is clamped at 0: rounding made it −1e-12, so flat cells
+  never split even when asked to.
+- **Whole pixels at every level:** `gridFor` rounds the base tile to a
+  multiple of 2^levels, so every square has an integer size and position.
+- **Thumbnails** are k×k area averages of each square, whatever its size, so
+  comparisons within a class are like for like. k never exceeds the square's
+  own size.
+- **The harness** checks that the split covers every pixel exactly once, that
+  detail draws the small squares (all 32 smallest landed in the noisy half
+  of a half-flat test image), and that a copy shuffled and turned within each
+  class is rebuilt exactly by both solvers.
 
 ## The piece model
 

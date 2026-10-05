@@ -18,6 +18,13 @@ import { resampleRect } from './raster.js';
  *   height is whatever keeps the target's aspect
  */
 export function gridFor(tgtW, tgtH, s) {
+  if (s.layout === 'quadtree') {
+    // square base tiles, a multiple of 2^levels so every split lands on whole pixels
+    const q = s.quad, unit = 2 ** q.levels, cols = Math.max(1, Math.round(q.cols));
+    const tw = Math.max(unit, Math.round(s.outWidth / cols / unit) * unit);
+    const rows = Math.max(1, Math.round((cols * tgtH) / tgtW));
+    return { cols, rows, tw, th: tw, W: cols * tw, H: rows * tw, n: cols * rows, quad: true };
+  }
   const cols = Math.max(1, Math.round(s.cols));
   const tw = Math.max(1, Math.round(s.outWidth / cols));
   let rows, th;

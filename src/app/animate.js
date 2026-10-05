@@ -29,7 +29,7 @@ function drawPiece(ctx, srcCanvas, p, x, y, s, a) {
 export function schedule(out) {
   const g = out.grid;
   const mx = g.W / 2, my = g.H / 2;
-  const r2 = out.pieces.map((p) => (p.dst.x + g.tw / 2 - mx) ** 2 + (p.dst.y + g.th / 2 - my) ** 2);
+  const r2 = out.pieces.map((p) => (p.dst.x + p.w / 2 - mx) ** 2 + (p.dst.y + p.h / 2 - my) ** 2);
   const order = out.pieces.map((_, i) => i).sort((a, b) => r2[a] - r2[b] || a - b);
   const start = new Float64Array(out.pieces.length);
   order.forEach((i, rank) => { start[i] = g.n > 1 ? ((1 - MOVE) * rank) / (g.n - 1) : 0; });

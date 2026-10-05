@@ -85,6 +85,8 @@
   .seg button { border: 0; border-radius: 0; padding: 4px 10px; }
   .seg button[aria-pressed=true] { background: var(--accent); color: #10131a; font-weight: 600; }
   .seg button[hidden] { display: none; }
+  #layoutSeg { flex: 1 1 auto; }
+  #layoutSeg button { flex: 1 1 0; }
   label.check { color: var(--dim); display: flex; align-items: center; gap: 5px; cursor: pointer; margin: 6px 0; }
   label.check[hidden] { display: none; }
   .stage {
@@ -171,14 +173,22 @@
           </div>
         </div>
         <input type="file" id="file" accept="image/*" hidden>
-        <label class="check"><input type="checkbox" id="sameImage"> Same image: rearrange the pieces into themselves</label>
+        <label class="check" id="sameImageRow"><input type="checkbox" id="sameImage"> Same image: rearrange the pieces into themselves</label>
         <p class="note">The left image is cut up, and its pieces are moved to rebuild the right one. With <i>Same image</i>, no piece may stay where it was.</p>
       </div>
     </details>
 
     <details open>
-      <summary>Grid</summary>
+      <summary>Pieces</summary>
       <div class="body">
+        <div class="row">
+          <div class="seg" id="layoutSeg" title="The shape of the pieces">
+            <button data-layout="grid" aria-pressed="true">Grid</button>
+            <button data-layout="quadtree" aria-pressed="false">Quadtree</button>
+            <button data-layout="freeform" aria-pressed="false">Freeform</button>
+          </div>
+        </div>
+        <div class="group" id="gridGroup">
         <div class="row">
           <label for="cols">Columns</label>
           <input type="range" id="cols" min="2" max="120" step="1" value="24">
@@ -189,6 +199,76 @@
           <label for="rows">Rows</label>
           <input type="range" id="rows" min="2" max="120" step="1" value="18">
           <span class="val" id="rowsVal">18</span>
+        </div>
+        </div>
+        <div class="group" id="quadGroup" hidden>
+          <div class="row">
+            <label for="qCols">Base columns</label>
+            <input type="range" id="qCols" min="1" max="40" step="1" value="8">
+            <span class="val" id="qColsVal">8</span>
+          </div>
+          <div class="row">
+            <label for="qLevels">Levels</label>
+            <input type="range" id="qLevels" min="1" max="5" step="1" value="3">
+            <span class="val" id="qLevelsVal">3</span>
+          </div>
+          <div class="row">
+            <label for="qPieces">Pieces</label>
+            <input type="range" id="qPieces" min="1" max="2000" step="1" value="200">
+            <span class="val" id="qPiecesVal">200</span>
+          </div>
+          <p class="note">Big squares where the target is flat, small ones where it is detailed: the base grid's squares are split into four, again and again, wherever that helps the target most, until there are as many pieces as asked. Both images are cut the same way, and pieces swap only with pieces of their own size.</p>
+        </div>
+        <div class="group" id="freeGroup" hidden>
+          <div class="row">
+            <label for="ffPieces">Pieces</label>
+            <input type="range" id="ffPieces" min="4" max="300" step="1" value="60">
+            <span class="val" id="ffPiecesVal">60</span>
+          </div>
+          <div class="row">
+            <label for="ffFollow">Follow edges</label>
+            <input type="range" id="ffFollow" min="0" max="100" step="5" value="50">
+            <span class="val" id="ffFollowVal">50%</span>
+          </div>
+          <div class="row">
+            <label for="ffSmooth">Smooth outlines</label>
+            <input type="range" id="ffSmooth" min="0" max="3" step="0.25" value="1">
+            <span class="val" id="ffSmoothVal">1.00</span>
+          </div>
+          <div class="row">
+            <label for="ffScale">Source size</label>
+            <input type="range" id="ffScale" min="1.2" max="16" step="0.1" value="4">
+            <span class="val" id="ffScaleVal">4.0×</span>
+          </div>
+          <div class="row">
+            <label for="ffAngle">Angle step</label>
+            <input type="number" id="ffAngle" min="0" max="180" step="1" value="15">
+            <span class="unit">° (0: no turning)</span>
+          </div>
+          <div class="row">
+            <label for="ffMinWidth">Min width</label>
+            <input type="number" id="ffMinWidth" min="0" max="20" step="0.25" value="0">
+            <span class="unit">mm (0: off)</span>
+          </div>
+          <div class="row">
+            <label for="ffRefine">Improve</label>
+            <select id="ffRefine">
+              <option value="0" selected>Off</option>
+              <option value="1">1 pass</option>
+              <option value="2">2 passes</option>
+              <option value="3">3 passes</option>
+            </select>
+          </div>
+          <div class="row">
+            <label for="ffSearch">Search detail</label>
+            <select id="ffSearch">
+              <option value="80">Coarse (fast)</option>
+              <option value="120" selected>Normal</option>
+              <option value="160">Fine</option>
+              <option value="200">Finest (slow)</option>
+            </select>
+          </div>
+          <p class="note">The target is split into pieces along its own edges, and each piece is cut from wherever it fits best in the source, at any of the allowed angles. No source is used twice, so the source must be larger than the result: <i>Source size</i> is its area as a multiple of the result&rsquo;s, at the same scale (its shape is its own). The kerf (under Output) keeps pieces in the source at least a kerf apart. <i>Min width</i> removes any part of a piece narrower than that (a neck, a sliver, a spike), giving it to a neighbor, so every piece can be cut. <i>Improve</i> takes the worst-fitting pieces, moves each to its best spot, and places whatever was in the way again, keeping a move only if it helps. It matters most when the source is tight (measured: 2.3% lower total difference in 2 passes with a source 3.2&times; the result&rsquo;s area, 0.6% at 7.6&times;), and adds 25&ndash;60% to the time.</p>
         </div>
         <div class="row">
           <label for="outWidth">Output width</label>
@@ -204,7 +284,7 @@
       </div>
     </details>
 
-    <details open>
+    <details open id="cropSection">
       <summary>Crop</summary>
       <div class="body">
         <label class="check"><input type="checkbox" id="autoRotate" checked> Turn the source to match the target&rsquo;s orientation</label>
@@ -221,14 +301,14 @@
     <details open>
       <summary>Matching</summary>
       <div class="body">
-        <div class="row">
+        <div class="row" id="methodRow">
           <label>Method</label>
           <div class="seg" id="methodSeg">
             <button data-method="optimal" aria-pressed="true">Optimal</button>
             <button data-method="greedy" aria-pressed="false">Greedy</button>
           </div>
         </div>
-        <div class="row">
+        <div class="row" id="kRow">
           <label for="k">Compare detail</label>
           <input type="range" id="k" min="1" max="8" step="1" value="4">
           <span class="val" id="kVal">4</span>
@@ -241,7 +321,7 @@
             <option value="lum">Lightness only</option>
           </select>
         </div>
-        <div class="row">
+        <div class="row" id="rotationRow">
           <label for="rotation">Rotation</label>
           <select id="rotation">
             <option value="none" selected>Off</option>
@@ -299,10 +379,18 @@
           <input type="number" id="printMm" min="20" max="5000" step="1" value="200">
           <span class="unit">mm</span>
         </div>
+        <div class="row">
+          <label for="kerf">Kerf</label>
+          <input type="number" id="kerf" min="0" max="10" step="0.05" value="0">
+          <span class="unit">mm</span>
+        </div>
+        <label class="check"><input type="checkbox" id="labels" checked> Numbers on the cut sheet (engrave layer)</label>
         <div class="buttons">
           <button id="exportSrcSvg">Cut sheet SVG</button>
+          <button id="exportSrcDxf">Cut sheet DXF</button>
           <button id="exportLayoutSvg">Layout SVG</button>
         </div>
+        <p class="note">The kerf is the cutting beam&rsquo;s width (0 for scissors or a blade). With a kerf, the grid and quadtree cut sheets space the pieces a kerf apart, each printed with a little of its neighbors&rsquo; image as bleed, and cut down the middle of every gap, so every piece comes out exactly its size. Freeform pieces are kept a kerf apart in the source, and their cut paths run half a kerf outside them. On the cut sheet, red is cut and black is engraved.</p>
         <p class="note">To make it by hand: print the <b>cut sheet</b> (the source with numbered pieces), cut along the lines, and put each number where the <b>layout</b> shows it.</p>
       </div>
     </details>
@@ -318,7 +406,7 @@
         <button data-view="animate" aria-pressed="false">Animate</button>
         <button data-view="recolored" aria-pressed="false">Recolored</button>
       </div>
-      <label class="check"><input type="checkbox" id="showGrid"> Grid</label>
+      <label class="check"><input type="checkbox" id="showGrid"> <span id="showGridLabel">Grid</span></label>
       <label class="check"><input type="checkbox" id="showNumbers"> Numbers</label>
       <div class="anim" id="animControls" hidden>
         <button class="mini" id="animPlay">&#9654; Play</button>
@@ -338,7 +426,7 @@
 <footer>
   <span><b id="statPieces">—</b></span>
   <span title="RMS difference between each piece and the slot it fills, averaged over pieces">mean error <b id="statErr">—</b></span>
-  <span>moved <b id="statMoved">—</b></span>
+  <span id="statMovedWrap"><span id="statMovedLabel">moved</span> <b id="statMoved">—</b></span>
   <span id="statTurnedWrap" hidden>turned <b id="statTurned">—</b></span>
   <span>time <b id="statTime">—</b></span>
   <span id="fitNote" class="note"></span>

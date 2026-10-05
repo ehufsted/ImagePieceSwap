@@ -20,6 +20,41 @@ browsers block its ES modules. Any static server works.
   image to make. Drop or click to load either one, or pick a sample. ⇄ swaps
   them. *Same image* rearranges an image into itself, and no piece may stay
   where it was.
+- **Pieces: Grid, Quadtree or Freeform.**
+  - *Grid* cuts both images into the same equal pieces and swaps them
+    (everything below about the grid, crop and matching).
+  - *Quadtree* starts from a grid of big squares (*Base columns*) and splits
+    squares into four wherever that helps the target most, up to *Levels*
+    times, until there are about *Pieces* of them. Flat areas get big
+    pieces, detailed areas small ones. Both images are cut the same way, and
+    pieces swap only with pieces of their own size. The crop, matching,
+    rotation and color match work as in Grid mode. The piece map draws each
+    square, with its number sized to it; the CSV gives sizes and positions in
+    pixels.
+  - *Freeform* follows the reference script `unevenPatchesWithRotation.m`.
+    The target is split into irregular pieces along its own edges, and each
+    piece is cut from wherever it fits best in the source, at any multiple of
+    the *Angle step* (0 means no turning). No source is used twice, so the
+    source must be larger than the result: *Source size* is its area as a
+    multiple of the result's, at the same scale (it keeps its own shape).
+    - *Pieces* sets roughly how many.
+    - *Follow edges* sets how closely piece borders track the target's edges
+      (0 gives compact blobs).
+    - *Smooth outlines* rounds off ragged borders.
+    - *Search detail* trades speed for precision. The searches run on up to 4
+      helper workers: 60 pieces at 15° steps take about 4 s (11 s on one
+      thread, with an identical result).
+    - *Min width* (mm) removes any part of a piece narrower than that (a neck,
+      a sliver, a spike) by giving it to a neighbor, so every piece can be
+      cut. Tiny nooks where pieces meet the image's edge can remain, and the
+      app says how many pixels.
+    - *Improve* (off by default) lifts the worst-fitting pieces into their best
+      spots and places whatever was in the way again, keeping a move only if
+      it helps. It matters when the source is tight: 2.3% lower total
+      difference in 2 passes with a source 3.2× the result's area, but 0.6% at 7.6×.
+    - The cut sheet prints at the same scale as the layout, with each number
+      turned with its piece. Turn the piece until its number is upright, and
+      it fits the layout.
 - **Grid.** Choose the number of columns. Pieces are square, or untick *Square
   pieces* to set the rows too and get rectangles. Every piece is the same size,
   so any piece fits any slot. *Output width* is the result's size in pixels.
@@ -56,6 +91,15 @@ browsers block its ES modules. Any static server works.
   (the pieces fly into place, spinning if turned) and Recolored. *Grid* and *Numbers* draw over
   any of them.
 - **Output:**
+  - *Kerf* (mm, 0 for scissors or a blade) is the cutting beam's width. On
+    the grid and quadtree cut sheets, the pieces are spaced a kerf apart. Each
+    is printed with half a kerf of its neighbors' image as bleed, and the cuts
+    run down the middle of the gaps, so the beam removes exactly the gap and
+    every piece comes out exactly its size. Freeform pieces are kept a kerf
+    apart in the source, with cut paths half a kerf outside them.
+  - Cut sheets come as SVG or DXF (R12, mm), with the cuts in red (DXF layer
+    CUT) and the numbers to engrave in black (layer ENGRAVE). *Numbers on the
+    cut sheet* turns the engraving off.
   - *Result PNG*.
   - *Mapping CSV*: where each piece is cut, where it goes, how far it is
     turned (degrees counter-clockwise), and its match error.
@@ -98,6 +142,7 @@ See `docs/architecture.md`.
 
 ## Planned
 
-- Shapes other than rectangles (the piece model already carries an
-  `outline`).
-- Free rotation.
+- Free rotation for grid pieces.
+- Ideas still open for freeform shapes: Escher-style curved squares (every
+  piece still fits every slot), hexagons and triangles, seams cut where the
+  images agree (image quilting).
