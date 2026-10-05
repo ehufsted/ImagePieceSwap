@@ -29,6 +29,7 @@ self.onmessage = async (ev) => {
     const im = out.images;
     const transfer = [im.source.data.buffer, im.target.data.buffer, im.result.data.buffer,
       ...(im.recolored ? [im.recolored.data.buffer] : []),
+      ...(im.bprime ? [im.bprime.data.buffer] : []),
       ...(out.labels ? [out.labels.buffer, out.owner.buffer] : [])];
     self.postMessage({ type: 'done', jobId: msg.jobId, ...out }, transfer);
   } catch (err) {

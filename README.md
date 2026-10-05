@@ -55,6 +55,18 @@ browsers block its ES modules. Any static server works.
     - The cut sheet prints at the same scale as the layout, with each number
       turned with its piece. Turn the piece until its number is upright, and
       it fits the layout.
+  - *Two-sided* makes a puzzle with a picture on each side, on the grid set
+    below.
+    - Laid out one way, the fronts show the left image (A), and turned over,
+      the backs show A′: A rebuilt from pieces of the right image (B).
+    - Rearranged so the backs show B, the fronts (turned over) show B′: B
+      rebuilt from pieces of A.
+    - One optimal pairing of fronts and backs serves both sides at once.
+      *Favor* trades A′ against B′, and quarter turns work as in Grid mode.
+    - Print the cut sheet on the front and the *Back print* on the reverse,
+      turning the page over left to right. The *Layout* is the solution for
+      B: where each numbered piece goes, back up.
+    - Views: A, B, A′, B′, and all four side by side.
 - **Grid.** Choose the number of columns. Pieces are square, or untick *Square
   pieces* to set the rows too and get rectangles. Every piece is the same size,
   so any piece fits any slot. *Output width* is the result's size in pixels.

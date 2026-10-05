@@ -22,12 +22,14 @@ import { buildPieces } from './core/pieces.js';
 import { allowedTurns, turnThumbs } from './core/turn.js';
 import { runFreeform, runFreeformAsync, FREEFORM_DEFAULTS } from './freeform.js';
 import { quadSplit, matchQuadtree, QUAD_DEFAULTS } from './quadtree.js';
+import { finishTwoSided, TWOSIDED_DEFAULTS } from './twosided.js';
 import { assemble } from './core/assemble.js';
 
 export const DEFAULTS = {
-  layout: 'grid',        // 'grid' | 'quadtree' | 'freeform' (cut from an oversized source)
+  layout: 'grid',        // 'grid' | 'quadtree' | 'freeform' (cut from an oversized source) | 'twosided'
   freeform: { ...FREEFORM_DEFAULTS },
   quad: { ...QUAD_DEFAULTS },
+  twoSided: { ...TWOSIDED_DEFAULTS },
   printMm: 200,          // print width of the result, for the SVGs and the kerf
   kerf: 0,               // mm: the cutting beam's width (0 for scissors or a blade)
   labels: true,          // numbers engraved on the cut sheet
@@ -64,7 +66,8 @@ export function withDefaults(settings = {}) {
   return { ...DEFAULTS, ...settings, crop: { ...DEFAULTS.crop, ...(settings.crop || {}) },
     colorMatch: { ...DEFAULTS.colorMatch, ...(settings.colorMatch || {}) },
     freeform: { ...DEFAULTS.freeform, ...(settings.freeform || {}) },
-    quad: { ...DEFAULTS.quad, ...(settings.quad || {}) } };
+    quad: { ...DEFAULTS.quad, ...(settings.quad || {}) },
+    twoSided: { ...DEFAULTS.twoSided, ...(settings.twoSided || {}) } };
 }
 
 /**
@@ -105,7 +108,8 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
     // same-image mode does not apply: the source must be larger than the target
     return runFreeform(srcRGBA, tgtRGBA || srcRGBA, withDefaults({ ...settings, sameImage: false }), { onProgress });
   }
-  const same = !!settings.sameImage || !tgtRGBA;
+  // a two-sided puzzle needs two images
+  const same = settings.layout !== 'twosided' && (!!settings.sameImage || !tgtRGBA);
   const s = withDefaults({ ...settings, sameImage: same });
   const timing = {};
   let t0 = performance.now();
@@ -125,6 +129,7 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
 
   onProgress('comparing');
   const A = thumbnails(matchSrc, g, s.k), B = thumbnails(tgtWork, g, s.k);
+  if (s.layout === 'twosided') return finishTwoSided(srcWork, tgtWork, matchSrc, g, fit, s, timing, lap, onProgress);
   if (s.layout === 'quadtree') return finishQuadtree(srcWork, tgtWork, matchSrc, g, fit, s, timing, lap, onProgress);
   const lum = s.compare === 'lum';
   const Ad = s.compare === 'rgb' ? A.data : toSpace(A.data, 'lab');

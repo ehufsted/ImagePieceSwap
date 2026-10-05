@@ -86,7 +86,7 @@
   .seg button[aria-pressed=true] { background: var(--accent); color: #10131a; font-weight: 600; }
   .seg button[hidden] { display: none; }
   #layoutSeg { flex: 1 1 auto; }
-  #layoutSeg button { flex: 1 1 0; }
+  #layoutSeg button { flex: 1 1 0; padding: 4px 2px; font-size: 12px; }
   label.check { color: var(--dim); display: flex; align-items: center; gap: 5px; cursor: pointer; margin: 6px 0; }
   label.check[hidden] { display: none; }
   .stage {
@@ -186,6 +186,7 @@
             <button data-layout="grid" aria-pressed="true">Grid</button>
             <button data-layout="quadtree" aria-pressed="false">Quadtree</button>
             <button data-layout="freeform" aria-pressed="false">Freeform</button>
+            <button data-layout="twosided" aria-pressed="false">Two-sided</button>
           </div>
         </div>
         <div class="group" id="gridGroup">
@@ -200,6 +201,14 @@
           <input type="range" id="rows" min="2" max="120" step="1" value="18">
           <span class="val" id="rowsVal">18</span>
         </div>
+        </div>
+        <div class="group" id="twoGroup" hidden>
+          <div class="row">
+            <label for="tsBalance">Favor</label>
+            <input type="range" id="tsBalance" min="0" max="100" step="5" value="50">
+            <span class="val" id="tsBalanceVal">even</span>
+          </div>
+          <p class="note">A puzzle with a picture on each side. Laid out one way, the fronts show the left image (A) and, turned over, the backs show A&prime;: A rebuilt from pieces of the right image (B). Rearranged so the backs show B, the fronts turned over show B&prime;: B rebuilt from pieces of A. One optimal pairing serves both sides; <i>Favor</i> trades A&prime; against B&prime;. Print the cut sheet on the front and the back print on the reverse, turning the page over <b>left to right</b> (on the long edge of a portrait page, the short edge of a landscape one). The grid controls above set the pieces.</p>
         </div>
         <div class="group" id="quadGroup" hidden>
           <div class="row">
@@ -372,6 +381,7 @@
       <div class="body">
         <div class="buttons">
           <button class="primary" id="exportPng">Result PNG</button>
+          <button id="exportBpPng" hidden>B&prime; PNG</button>
           <button id="exportCsv">Mapping CSV</button>
         </div>
         <div class="row" style="margin-top:8px">
@@ -388,6 +398,7 @@
         <div class="buttons">
           <button id="exportSrcSvg">Cut sheet SVG</button>
           <button id="exportSrcDxf">Cut sheet DXF</button>
+          <button id="exportBackSvg" hidden>Back print SVG</button>
           <button id="exportLayoutSvg">Layout SVG</button>
         </div>
         <p class="note">The kerf is the cutting beam&rsquo;s width (0 for scissors or a blade). With a kerf, the grid and quadtree cut sheets space the pieces a kerf apart, each printed with a little of its neighbors&rsquo; image as bleed, and cut down the middle of every gap, so every piece comes out exactly its size. Freeform pieces are kept a kerf apart in the source, and their cut paths run half a kerf outside them. On the cut sheet, red is cut and black is engraved.</p>
@@ -402,6 +413,7 @@
         <button data-view="source" aria-pressed="false">Source</button>
         <button data-view="target" aria-pressed="false">Target</button>
         <button data-view="result" aria-pressed="true">Result</button>
+        <button data-view="bprime" aria-pressed="false" hidden>B&prime;</button>
         <button data-view="compare" aria-pressed="false">Side by side</button>
         <button data-view="animate" aria-pressed="false">Animate</button>
         <button data-view="recolored" aria-pressed="false">Recolored</button>

@@ -3,8 +3,8 @@
 // writes the downloads.
 
 import { DEFAULTS, OPTIMAL_WARN, planFit, withDefaults } from './pipeline.js';
-import { pieceMapSVGs, mappingCSV, freeformSVGs, freeformCSV } from './core/svg.js';
-import { buildCutSheet } from './core/cutsheet.js';
+import { pieceMapSVGs, mappingCSV, freeformSVGs, freeformCSV, twoSidedCSV, cutSheetSVG } from './core/svg.js';
+import { buildCutSheet, buildBackSheet } from './core/cutsheet.js';
 import { cutSheetDXF } from './core/dxf.js';
 import { freeformSizes } from './freeform.js';
 import * as FV from './app/freeview.js';
@@ -203,6 +203,8 @@ for (const b of $('methodSeg').querySelectorAll('button')) {
 
 const isFree = () => S.layout === 'freeform';
 const isQuad = () => S.layout === 'quadtree';
+const isTwo = () => S.layout === 'twosided';
+bindRange('tsBalance', (v) => (v === 50 ? 'even' : v < 50 ? `A′ ${100 - v}%` : `B′ ${v}%`), (v) => { S.twoSided.balance = v / 100; });
 bindRange('qCols', (v) => v, (v) => { S.quad.cols = v; });
 bindRange('qLevels', (v) => v, (v) => { S.quad.levels = v; });
 bindRange('qPieces', (v) => v, (v) => { S.quad.pieces = v; });
@@ -233,16 +235,27 @@ $('printMm').addEventListener('change', (e) => {
 function applyLayout() {
   const free = isFree();
   for (const b of $('layoutSeg').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.layout === S.layout));
-  $('gridGroup').hidden = S.layout !== 'grid'; $('quadGroup').hidden = !isQuad(); $('freeGroup').hidden = !free;
+  $('gridGroup').hidden = S.layout !== 'grid' && !isTwo(); $('quadGroup').hidden = !isQuad(); $('freeGroup').hidden = !free;
+  $('twoGroup').hidden = !isTwo();
+  $('methodRow').hidden = free || isTwo();            // a two-sided pairing is always solved exactly
+  // views: A, B, A', B' in two-sided mode
+  const lbl = isTwo() ? { source: 'A', target: 'B', result: 'A′' } : { source: 'Source', target: 'Target', result: 'Result' };
+  for (const [v, t] of Object.entries(lbl)) document.querySelector(`#viewSeg [data-view=${v}]`).textContent = t;
+  document.querySelector('#viewSeg [data-view=bprime]').hidden = !isTwo();
+  document.querySelector('#viewSeg [data-view=animate]').hidden = isTwo();
+  if (isTwo() && state.view === 'animate') setView('result');
+  if (!isTwo() && state.view === 'bprime') setView('result');
+  $('exportBpPng').hidden = !isTwo(); $('exportBackSvg').hidden = !isTwo();
   $('cropSection').hidden = free;
   for (const id of ['methodRow', 'kRow', 'rotationRow', 'methodNote', 'rotationNote']) $(id).hidden = free;
-  $('sameImageRow').hidden = free;
-  $('slotTarget').classList.toggle('off', S.sameImage && !free);
-  $('swap').disabled = S.sameImage && !free;
+  const noSame = free || isTwo();
+  $('sameImageRow').hidden = noSame;
+  $('slotTarget').classList.toggle('off', S.sameImage && !noSame);
+  $('swap').disabled = S.sameImage && !noSame;
   $('showGridLabel').textContent = free ? 'Outlines' : 'Grid';
   $('statMovedLabel').textContent = free ? 'source used' : 'moved';
   $('view').classList.toggle('drag', state.view === 'source' && !free);
-  $('hint').textContent = (free ? FREE_HINTS : HINTS)[state.view] || '';
+  $('hint').textContent = (free ? FREE_HINTS : isTwo() ? TWO_HINTS : HINTS)[state.view] || '';
 }
 for (const b of $('layoutSeg').querySelectorAll('button')) {
   b.addEventListener('click', () => {
@@ -335,7 +348,7 @@ function scheduleRun(delay = 200) {
 
 function run() {
   const { source, target } = state.images;
-  const same = S.sameImage && !isFree();
+  const same = S.sameImage && !isFree() && !isTwo();
   if (!source || (!target && !same)) return;
   // a long optimal run cannot be interrupted from inside: replace the worker
   if (busy && worker) { worker.terminate(); worker = null; }
@@ -363,6 +376,7 @@ function onDone(out) {
     target: toCanvas(out.images.target),
     result: toCanvas(out.images.result),
     recolored: out.images.recolored ? toCanvas(out.images.recolored) : null,
+    bprime: out.images.bprime ? toCanvas(out.images.bprime) : null,
   };
   if (out.mode === 'freeform') state.sprites = FV.buildSprites(out, state.canvases.result);
   else state.anim.start = animSchedule(out);
@@ -376,6 +390,12 @@ function onDone(out) {
     $('statPieces').className = st.placed < g.n ? 'warn' : '';
     $('statMoved').textContent = `${Math.round(100 * st.sourceUsed)}%`;
     $('statTurnedWrap').hidden = st.angles < 2;
+  } else if (out.mode === 'twosided') {
+    $('statPieces').textContent = `${g.n} two-sided pieces`;
+    $('statPieces').className = '';
+    $('statErr').textContent = `A′ ${st.errorA.toFixed(1)} · B′ ${st.errorB.toFixed(1)} ${st.errorUnit}`;
+    $('statMoved').textContent = `${st.moved} / ${g.n}`;
+    $('statTurnedWrap').hidden = st.turns.length < 2;
   } else if (out.mode === 'quadtree') {
     $('statPieces').textContent = `${g.n} pieces in ${out.classes.length} sizes`;
     $('statPieces').className = '';
@@ -411,6 +431,15 @@ const HINTS = {
   recolored: 'The recolored copy used for matching (not in the result)',
 };
 
+const TWO_HINTS = {
+  source: 'A: the fronts, as printed (drag to move the crop)',
+  target: 'B: the backs, once the pieces are rearranged',
+  result: 'A′: the backs, as printed (turn the A puzzle over)',
+  bprime: 'B′: the fronts, once the B puzzle is turned over',
+  compare: 'A · A′ (top), B · B′ (bottom)',
+  recolored: 'A recolored toward B, for matching',
+};
+
 const FREE_HINTS = {
   source: 'Where each piece is cut from the source',
   target: 'The target, split into pieces',
@@ -424,7 +453,7 @@ function setView(v) {
   state.view = v;
   for (const b of $('viewSeg').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.view === v));
   $('animControls').hidden = v !== 'animate';
-  $('hint').textContent = (isFree() ? FREE_HINTS : HINTS)[v] || '';
+  $('hint').textContent = (isFree() ? FREE_HINTS : isTwo() ? TWO_HINTS : HINTS)[v] || '';
   $('view').classList.toggle('drag', v === 'source' && !isFree());
   if (v === 'animate') { state.anim.t = 0; play(true); } else play(false);
   render();
@@ -481,7 +510,7 @@ function drawNumbers(ctx, g, pieces, where, ox = 0, oy = 0, sx = 1, sy = 1) {
     const o = p[where];
     ctx.save();
     ctx.translate(ox + (o.x + g.tw / 2) * sx, oy + (o.y + g.th / 2) * sy);
-    if (where === 'dst' && p.rot) ctx.rotate((-Math.PI / 2) * p.rot);
+    if (where === 'dst' && p.rot && state.out.mode !== 'twosided') ctx.rotate((-Math.PI / 2) * p.rot);
     const half = 0.3 * f * String(p.label).length;
     ctx.strokeText(p.label, 0, 0);
     ctx.strokeRect(-half, 0.6 * f, 2 * half, 0.1 * f);
@@ -517,7 +546,7 @@ function drawSquareNumbers(ctx, pieces, where, ox = 0, oy = 0, sx = 1, sy = 1) {
     ctx.lineWidth = 0.25 * f;
     ctx.save();
     ctx.translate(ox + (p[where].x + p.w / 2) * sx, oy + (p[where].y + p.h / 2) * sy);
-    if (where === 'dst' && p.rot) ctx.rotate((-Math.PI / 2) * p.rot);
+    if (where === 'dst' && p.rot && state.out.mode !== 'twosided') ctx.rotate((-Math.PI / 2) * p.rot);
     const half = 0.3 * f * String(p.label).length;
     ctx.strokeText(p.label, 0, 0); ctx.strokeRect(-half, 0.6 * f, 2 * half, 0.1 * f);
     ctx.fillText(p.label, 0, 0); ctx.fillRect(-half, 0.6 * f, 2 * half, 0.1 * f);
@@ -584,6 +613,17 @@ const sameGrid = (g) => {
 
 function drawCompare() {
   const { grid: g } = state.out, C = state.canvases;
+  if (state.out.mode === 'twosided') {
+    const gap = Math.round(Math.max(g.W, g.H) * 0.03);
+    const ctx = prepare(2 * g.W + gap, 2 * g.H + gap);
+    ctx.fillStyle = '#303030'; ctx.fillRect(0, 0, state.layout.w, state.layout.h);
+    [[C.source, 'src'], [C.result, 'aBack'], [C.target, 'dst'], [C.bprime, 'bBack']].forEach(([c, where], i) => {
+      const x = (i % 2) * (g.W + gap), y = Math.floor(i / 2) * (g.H + gap);
+      ctx.drawImage(c, x, y);
+      overlays(ctx, g, where, x, y);
+    });
+    return;
+  }
   const gap = Math.round(Math.max(g.W, g.H) * 0.02);
   const stage = $('stage');
   const aw = stage.clientWidth - 28, ah = stage.clientHeight - 28;
@@ -662,9 +702,10 @@ function render() {
     $('animT').value = Math.round(state.anim.t * 1000);
     return;
   }
-  const c = v === 'target' ? C.target : v === 'recolored' && C.recolored ? C.recolored : C.result;
+  const c = v === 'target' ? C.target : v === 'recolored' && C.recolored ? C.recolored : v === 'bprime' && C.bprime ? C.bprime : C.result;
   ctx.drawImage(c, 0, 0);
-  overlays(ctx, g, v === 'recolored' ? 'src' : 'dst');
+  const two = state.out.mode === 'twosided';
+  overlays(ctx, g, v === 'recolored' ? 'src' : two ? { result: 'aBack', target: 'dst', bprime: 'bBack' }[v] || 'dst' : 'dst');
 }
 
 new ResizeObserver(() => render()).observe($('stage'));
@@ -744,9 +785,21 @@ $('exportPng').addEventListener('click', () => {
   if (!state.out) return;
   state.canvases.result.toBlob((b) => download(`${baseName()}.png`, b), 'image/png');
 });
+$('exportBpPng').addEventListener('click', () => {
+  if (!state.out || !state.canvases.bprime) return;
+  state.canvases.bprime.toBlob((b) => download(`${baseName()}_B_prime.png`, b), 'image/png');
+});
+$('exportBackSvg').addEventListener('click', () => {
+  if (!state.out || state.out.mode !== 'twosided') return;
+  const sheet = buildBackSheet(state.out, { widthMm: S.printMm, kerfMm: S.kerf });
+  const svg = cutSheetSVG(sheet, state.canvases.result.toDataURL('image/png'), state.out.grid.W, state.out.grid.H)
+    .replace('Source: cut along the red lines, engrave the numbers', 'Back print: print on the reverse, turning the page over left to right');
+  download(`${baseName()}_back_print.svg`, new Blob([svg], { type: 'image/svg+xml' }));
+});
 $('exportCsv').addEventListener('click', () => {
   if (!state.out) return;
-  const csv = state.out.mode === 'freeform' ? freeformCSV(state.out, S.printMm) : mappingCSV(state.out.pieces);
+  const csv = state.out.mode === 'freeform' ? freeformCSV(state.out, S.printMm)
+    : state.out.mode === 'twosided' ? twoSidedCSV(state.out) : mappingCSV(state.out.pieces);
   download(`${baseName()}_mapping.csv`, new Blob([csv], { type: 'text/csv' }));
 });
 function svgs() {
@@ -755,6 +808,15 @@ function svgs() {
       widthMm: S.printMm, labels: S.labels,
       sourceHref: state.canvases.source.toDataURL('image/png'),
       layoutHref: state.canvases.result.toDataURL('image/png'),
+    });
+  }
+  if (state.out.mode === 'twosided') {
+    // the layout is the solution for B: each number where its piece goes, back up, over a faint B
+    const pieces = state.out.pieces.map((p) => ({ ...p, rot: 0 }));
+    return pieceMapSVGs(state.out.grid, pieces, {
+      widthMm: S.printMm, kerfMm: S.kerf, labels: S.labels,
+      sourceHref: state.canvases.source.toDataURL('image/png'),
+      layoutHref: state.canvases.target.toDataURL('image/png'),
     });
   }
   return pieceMapSVGs(state.out.grid, state.out.pieces, {

@@ -237,6 +237,36 @@ of each gap. A grid's cuts stay straight lines through the whole sheet, one
 per gap. The harness measures every tile edge at exactly k/2 from its cut, and
 checks that no two quadtree cut rectangles overlap.
 
+## Two-sided puzzles
+
+Each piece is a pair: an A tile on the front, a B tile on the back. Turning the
+whole puzzle over (left to right) mirrors POSITIONS: slot a is seen from behind
+at slot m(a), same row, mirrored column. The backs are printed to be read from
+behind, so their images are not mirrored. Turning a piece by q (counter-
+clockwise from the front) turns it by −q seen from behind.
+
+- **Arrangement 1** (fronts show A): from behind, slot m(a) shows piece a's
+  back, B tile b turned q. For that view to be A′, it should look like A at
+  m(a).
+- **Arrangement 2** (backs show B, piece with tile b in slot b, un-turned):
+  that turns its front by +q. From behind, slot m(b) shows A tile a turned
+  q, which should look like B at m(b).
+
+So pairing (a, b) at turn q costs
+`d(B_b turned q, A at m(a)) + d(A_a turned q, B at m(b))`. Each pair's cost
+stands alone, so the best puzzle for BOTH sides is one assignment, solved
+exactly (the harness checks it against brute force). The back sheet is A′
+itself, laid out with the front's kerf spacing, which is the same from
+either side.
+
+**The harness simulates the physical process** from the two printed sheets
+alone. It cuts fronts from A and backs from A′ read from behind, follows the
+solution's instructions, and checks that the backs show B and the fronts show
+B′ pixel for pixel. A planted case that needs quarter turns (B made of A's
+tiles in mirrored columns, each turned) is solved exactly, with 16 of 24
+pieces turned. That would fail if any turn's direction were wrong on either
+side.
+
 ## Quadtree pieces
 
 - **The split comes from the target alone** (`src/quadtree.js`). Both images

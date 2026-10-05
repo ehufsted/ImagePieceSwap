@@ -95,3 +95,16 @@ function freeformSheet(out, pxPerMm, withLabels) {
   const labels = withLabels ? placed.map((p) => label(p.u[0], p.u[1], p.label, size, (p.theta * 180) / Math.PI)) : [];
   return { W: out.source.W, H: out.source.H, pxPerMm, images: [{ dx: 0, dy: 0, clip: null }], lines: [], loops, labels };
 }
+
+/**
+ * Two-sided puzzles: the BACK print, A' with the same spacing as the front's cut
+ * sheet and nothing to cut or engrave. The grid's spacing is the same from either
+ * side (column c from the left sits where column cols-1-c does from the right),
+ * so A' laid out like this, printed on the reverse and turned over left to right,
+ * puts every piece's back exactly behind its front.
+ */
+export function buildBackSheet(out, { widthMm = 200, kerfMm = 0 } = {}) {
+  const pxPerMm = out.grid.W / widthMm;
+  const sheet = gridSheet(out, pxPerMm, Math.max(0, kerfMm) * pxPerMm, false);
+  return { ...sheet, lines: [], loops: [] };
+}

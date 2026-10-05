@@ -17,6 +17,7 @@ import * as slab from './core.slab.js';
 import * as freeform from './freeform.js';
 import * as quadtree from './quadtree.js';
 import * as cutsheet from './cutsheet.js';
+import * as twosided from './twosided.js';
 
 export const SECTIONS = [
   ['core.color', color],
@@ -34,6 +35,7 @@ export const SECTIONS = [
   ['freeform', freeform],
   ['quadtree', quadtree],
   ['cutsheet', cutsheet],
+  ['twosided', twosided],
 ];
 
 /** Headless: run every section (or those named) synchronously. */

@@ -173,6 +173,15 @@ export function freeformCSV(out, widthMm = 200) {
   return rows.join('\n') + '\n';
 }
 
+/** Two-sided puzzles: a row per piece -- its front (A) tile, its back (B) tile, the turn, and both sides' errors. */
+export function twoSidedCSV(out) {
+  const rows = ['piece,front_col,front_row,back_col,back_row,turn_ccw_deg,error_a_prime,error_b_prime'];
+  for (const p of out.pieces) {
+    rows.push([p.label, p.src.c + 1, p.src.r + 1, p.dst.c + 1, p.dst.r + 1, 90 * p.rot, p.errorA.toFixed(3), p.errorB.toFixed(3)].join(','));
+  }
+  return rows.join('\n') + '\n';
+}
+
 // ---------- the cut sheet (all layouts) ----------
 
 /**
