@@ -246,9 +246,18 @@
             <span class="unit">° (0: no turning)</span>
           </div>
           <div class="row">
-            <label for="ffKerf">Kerf</label>
-            <input type="number" id="ffKerf" min="0" max="10" step="0.05" value="0">
-            <span class="unit">mm</span>
+            <label for="ffMinWidth">Min width</label>
+            <input type="number" id="ffMinWidth" min="0" max="20" step="0.25" value="0">
+            <span class="unit">mm (0: off)</span>
+          </div>
+          <div class="row">
+            <label for="ffRefine">Improve</label>
+            <select id="ffRefine">
+              <option value="0" selected>Off</option>
+              <option value="1">1 pass</option>
+              <option value="2">2 passes</option>
+              <option value="3">3 passes</option>
+            </select>
           </div>
           <div class="row">
             <label for="ffSearch">Search detail</label>
@@ -259,7 +268,7 @@
               <option value="200">Finest (slow)</option>
             </select>
           </div>
-          <p class="note">The target is split into pieces along its own edges, and each piece is cut from wherever it fits best in the source, at any of the allowed angles. No source is used twice, so the source must be larger than the result: <i>Source size</i> is its width as a multiple of the result&rsquo;s, at the same scale. The kerf is in mm at the print width under Output; cut paths are offset for it, and pieces in the source are kept at least a kerf apart.</p>
+          <p class="note">The target is split into pieces along its own edges, and each piece is cut from wherever it fits best in the source, at any of the allowed angles. No source is used twice, so the source must be larger than the result: <i>Source size</i> is its width as a multiple of the result&rsquo;s, at the same scale. The kerf (under Output) keeps pieces in the source at least a kerf apart. <i>Min width</i> removes any part of a piece narrower than that (a neck, a sliver, a spike), giving it to a neighbor, so every piece can be cut. <i>Improve</i> takes the worst-fitting pieces, moves each to its best spot, and places whatever was in the way again, keeping a move only if it helps. It matters most when the source is tight (measured: 2.3% lower total difference in 2 passes with the source 1.3&times; the result, 0.6% at 2&times;), and adds 25&ndash;60% to the time.</p>
         </div>
         <div class="row">
           <label for="outWidth">Output width</label>
@@ -370,10 +379,18 @@
           <input type="number" id="printMm" min="20" max="5000" step="1" value="200">
           <span class="unit">mm</span>
         </div>
+        <div class="row">
+          <label for="kerf">Kerf</label>
+          <input type="number" id="kerf" min="0" max="10" step="0.05" value="0">
+          <span class="unit">mm</span>
+        </div>
+        <label class="check"><input type="checkbox" id="labels" checked> Numbers on the cut sheet (engrave layer)</label>
         <div class="buttons">
           <button id="exportSrcSvg">Cut sheet SVG</button>
+          <button id="exportSrcDxf">Cut sheet DXF</button>
           <button id="exportLayoutSvg">Layout SVG</button>
         </div>
+        <p class="note">The kerf is the cutting beam&rsquo;s width (0 for scissors or a blade). With a kerf, the grid and quadtree cut sheets space the pieces a kerf apart, each printed with a little of its neighbors&rsquo; image as bleed, and cut down the middle of every gap, so every piece comes out exactly its size. Freeform pieces are kept a kerf apart in the source, and their cut paths run half a kerf outside them. On the cut sheet, red is cut and black is engraved.</p>
         <p class="note">To make it by hand: print the <b>cut sheet</b> (the source with numbered pieces), cut along the lines, and put each number where the <b>layout</b> shows it.</p>
       </div>
     </details>

@@ -17,6 +17,8 @@
 //
 // No randomness: seeds are a grid.
 
+import { dilate, erode, edt } from './edt.js';
+
 /** Compactness m from "follow edges" in [0, 1]. */
 export const compactness = (follow) => 37 * (1 - Math.min(1, Math.max(0, follow))) ** 2 + 8;
 
@@ -239,4 +241,92 @@ export function upsampleLabels(labels, w, h, n, f, sigma = 0.7) {
     }
   }
   return repair(out, W, H, 0, false).labels;
+}
+
+// ---------- minimum width ----------
+//
+// A part of a piece narrower than the cutter can manage (a neck, a sliver, a
+// thin spike) is found by OPENING the piece with a disc of radius minWidth/2:
+// what the opening removes, by more than r/2, is too thin. (Every sharp corner
+// loses a sliver to an opening too -- a square's corner by 0.41 r, which a cutter
+// manages fine -- so only what lies more than r/2 beyond the opened shape counts:
+// necks, spikes, and corners sharper than about 70 degrees.) Those pixels go to the neighboring
+// piece they touch (spreading through the thin part from its edge), which
+// fills a spike's sides or cuts a neck. Then the pieces are repaired (a cut
+// neck leaves a lobe, which joins a neighbor), and it repeats, since a merge
+// can leave something new that is thin.
+
+/** Pixels of each piece more than r/2 outside its opening by a disc of radius r (1 = too thin). */
+export function thinPixels(labels, W, H, n, r) {
+  const thin = new Uint8Array(W * H);
+  if (!(r > 0)) return thin;
+  const box = Array.from({ length: n }, () => [W, H, -1, -1]);
+  for (let q = 0; q < W * H; q++) {
+    const b = box[labels[q]], x = q % W, y = Math.floor(q / W);
+    if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y;
+  }
+  const pad = Math.ceil(r) + 2;
+  for (let L = 0; L < n; L++) {
+    const [bx0, by0, bx1, by1] = box[L];
+    if (bx1 < 0) continue;
+    const x0 = bx0 - pad, y0 = by0 - pad, bw = bx1 - bx0 + 1 + 2 * pad, bh = by1 - by0 + 1 + 2 * pad;
+    const m = new Uint8Array(bw * bh);
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+      const X = x + x0, Y = y + y0;
+      if (X >= 0 && Y >= 0 && X < W && Y < H && labels[Y * W + X] === L) m[y * bw + x] = 1;
+    }
+    const opened = dilate(erode(m, bw, bh, r), bw, bh, r);
+    const d = edt(opened, bw, bh);
+    for (let y = 0; y < bh; y++) for (let x = 0; x < bw; x++) {
+      const i = y * bw + x;
+      if (m[i] && !opened[i] && d[i] > r / 2) thin[(y + y0) * W + x + x0] = 1;
+    }
+  }
+  return thin;
+}
+
+/**
+ * Pieces made at least minWidth (pixels) wide everywhere they can be. Returns
+ * {labels, n, remaining}: remaining counts thin pixels with no other piece to
+ * give them to (say, a spike along the image's edge).
+ */
+export function enforceMinWidth(labels, W, H, n, minWidth, minSize = 0) {
+  const r = minWidth / 2;
+  let cur = Int32Array.from(labels), N = n, remaining;
+  if (!(r > 0)) return { labels: cur, n, remaining: 0 };
+  // usually 1-3 passes; a step at the image's edge can take a few more, a nook at a time
+  for (let pass = 0; pass < 30; pass++) {
+    const thin = thinPixels(cur, W, H, N, r);
+    let any = false;
+    for (let q = 0; q < W * H; q++) if (thin[q]) { any = true; break; }
+    if (!any) break;
+    // spread other pieces' labels into the thin pixels, from their edges inward
+    const next = Int32Array.from(cur), done = new Uint8Array(W * H);
+    let queue = [];
+    const nb = (q) => { const x = q % W; return [x > 0 ? q - 1 : -1, x < W - 1 ? q + 1 : -1, q >= W ? q - W : -1, q + W < W * H ? q + W : -1]; };
+    for (let q = 0; q < W * H; q++) {
+      if (!thin[q]) continue;
+      for (const p of nb(q)) {
+        if (p >= 0 && !thin[p] && cur[p] !== cur[q]) { next[q] = cur[p]; done[q] = 1; queue.push(q); break; }
+      }
+    }
+    while (queue.length) {
+      const nextQ = [];
+      for (const q of queue) {
+        for (const p of nb(q)) {
+          if (p >= 0 && thin[p] && !done[p] && cur[p] !== next[q]) { next[p] = next[q]; done[p] = 1; nextQ.push(p); }
+        }
+      }
+      queue = nextQ;
+    }
+    let moved = 0;
+    for (let q = 0; q < W * H; q++) if (done[q]) moved++;
+    if (!moved) break;            // only thin parts with no other piece to give them to are left
+    const fixed = repair(next, W, H, minSize);
+    cur = fixed.labels; N = fixed.n;
+  }
+  const t = thinPixels(cur, W, H, N, r);
+  remaining = 0;
+  for (let q = 0; q < W * H; q++) if (t[q]) remaining++;
+  return { labels: cur, n: N, remaining };
 }

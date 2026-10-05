@@ -13,6 +13,8 @@
 // the layout, a turned piece's number is drawn turned with it: place the piece
 // so its number sits the way the layout shows.
 
+import { buildCutSheet } from './cutsheet.js';
+
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
 const r3 = (v) => Math.round(v * 1000) / 1000;
 
@@ -61,16 +63,14 @@ function sheet(g, widthMm, { href, opacity, labels, title, rects = null }) {
  * @param {{widthMm?:number, sourceHref?:string, layoutHref?:string}} opts
  * @returns {{source:string, layout:string}}
  */
-export function pieceMapSVGs(g, pieces, { widthMm = 200, sourceHref = null, layoutHref = null } = {}) {
+export function pieceMapSVGs(g, pieces, { widthMm = 200, sourceHref = null, layoutHref = null, kerfMm = 0, labels = true } = {}) {
   // grid pieces share one size; quadtree pieces each have their own
   const at = (o, p) => [o.x + p.w / 2, o.y + p.h / 2];
   const own = g.quad ? (p) => p.w : () => 0;
   const rects = (key) => (g.quad ? pieces.map((p) => [p[key].x, p[key].y, p.w, p.h]) : null);
+  const out = { mode: g.quad ? 'quadtree' : 'grid', grid: g, pieces };
   return {
-    source: sheet(g, widthMm, {
-      href: sourceHref, opacity: 1, title: 'Source: cut along the lines', rects: rects('src'),
-      labels: pieces.map((p) => [...at(p.src, p), p.label, 0, own(p)]),
-    }),
+    source: cutSheetSVG(buildCutSheet(out, { widthMm, kerfMm, labels }), sourceHref, g.W, g.H),
     layout: sheet(g, widthMm, {
       href: layoutHref, opacity: 0.3, title: 'Layout: place each numbered piece here', rects: rects('dst'),
       labels: pieces.map((p) => [...at(p.dst, p), p.label, p.rot || 0, own(p)]),
@@ -147,23 +147,11 @@ function freeSheet(W, H, widthMm, { href, opacity, title, paths, labels, font })
  * @param {{widthMm?:number, sourceHref?:string, layoutHref?:string}} opts
  * @returns {{source:string, layout:string}}
  */
-export function freeformSVGs(out, { widthMm = 200, sourceHref = null, layoutHref = null } = {}) {
-  const { W, H, n } = out.grid, { W: SW, H: SH } = out.source;
-  const placed = out.pieces.filter((p) => p.placed);
+export function freeformSVGs(out, { widthMm = 200, sourceHref = null, layoutHref = null, labels = true } = {}) {
+  const { W, H, n } = out.grid;
   const font = Math.max(2, 0.35 * Math.sqrt((W * H) / Math.max(1, n)) * 0.6);
-  const toSrc = (p) => {
-    const co = Math.cos(p.theta), si = Math.sin(p.theta);
-    return (x, y) => {
-      const dx = x - p.c[0], dy = y - p.c[1];
-      return [p.u[0] + co * dx - si * dy, p.u[1] + si * dx + co * dy];
-    };
-  };
   return {
-    source: freeSheet(SW, SH, (widthMm * SW) / W, {
-      href: sourceHref, opacity: 1, title: 'Source: cut along the lines', font,
-      paths: placed.map((p) => loopPath(p.cut, toSrc(p))),
-      labels: placed.map((p) => [p.u[0], p.u[1], p.label, (p.theta * 180) / Math.PI]),
-    }),
+    source: cutSheetSVG(buildCutSheet(out, { widthMm, labels }), sourceHref, out.source.W, out.source.H),
     layout: freeSheet(W, H, widthMm, {
       href: layoutHref, opacity: 0.3, title: 'Layout: place each numbered piece here, its number upright', font,
       paths: out.pieces.map((p) => loopPath(p.outline, (x, y) => [x, y])),
@@ -183,4 +171,53 @@ export function freeformCSV(out, widthMm = 200) {
       (p.area * mm * mm).toFixed(1), (p.error ?? 0).toFixed(3)].join(','));
   }
   return rows.join('\n') + '\n';
+}
+
+// ---------- the cut sheet (all layouts) ----------
+
+/**
+ * The cut sheet (cutsheet.buildCutSheet) as SVG, in three groups that laser
+ * software reads as layers by color: `print` (the source image, placed and
+ * clipped as the sheet needs), `cut` (red hairlines) and `engrave` (black
+ * numbers and their underlines). The image is the source at imgW x imgH pixels.
+ */
+export function cutSheetSVG(sheet, href, imgW, imgH) {
+  const { W, H, pxPerMm } = sheet;
+  const out = [
+    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" ` +
+    `width="${r3(W / pxPerMm)}mm" height="${r3(H / pxPerMm)}mm" viewBox="0 0 ${r3(W)} ${r3(H)}">`,
+    '<title>Source: cut along the red lines, engrave the numbers</title>',
+    `<rect width="${r3(W)}" height="${r3(H)}" fill="#fff"/>`,
+  ];
+  if (href) {
+    out.push('<defs>');
+    out.push(`<image id="src" x="0" y="0" width="${imgW}" height="${imgH}" preserveAspectRatio="none" ` +
+      `href="${esc(href)}" xlink:href="${esc(href)}"/>`);
+    sheet.images.forEach((im, i) => {
+      if (im.clip) out.push(`<clipPath id="c${i}"><rect x="${r3(im.clip.x)}" y="${r3(im.clip.y)}" width="${r3(im.clip.w)}" height="${r3(im.clip.h)}"/></clipPath>`);
+    });
+    out.push('</defs>');
+    out.push('<g id="print">');
+    sheet.images.forEach((im, i) => {
+      const t = im.dx || im.dy ? ` transform="translate(${r3(im.dx)} ${r3(im.dy)})"` : '';
+      out.push(`<g${t}><use href="#src" xlink:href="#src"${im.clip ? ` clip-path="url(#c${i})"` : ''}/></g>`);
+    });
+    out.push('</g>');
+  }
+  out.push(`<g id="cut" fill="none" stroke="#ff0000" stroke-width="${r3(0.1 * pxPerMm)}" stroke-linejoin="round">`);
+  for (const [x1, y1, x2, y2] of sheet.lines) out.push(`<path d="M${r3(x1)} ${r3(y1)}L${r3(x2)} ${r3(y2)}"/>`);
+  for (const l of sheet.loops) out.push(`<path d="M${l.xs.map((x, i) => `${r3(x)} ${r3(l.ys[i])}`).join('L')}Z"/>`);
+  out.push('</g>');
+  if (sheet.labels.length) {
+    out.push('<g id="engrave" font-family="sans-serif" text-anchor="middle" dominant-baseline="central" fill="#000">');
+    for (const L of sheet.labels) {
+      const t = L.deg ? ` transform="rotate(${r3(L.deg)} ${r3(L.x)} ${r3(L.y)})"` : '';
+      const b = r3(L.size * 0.3 * L.text.length);
+      out.push(`<g${t} font-size="${r3(L.size)}"><text x="${r3(L.x)}" y="${r3(L.y)}">${esc(L.text)}</text>` +
+        `<path d="M${r3(L.x - b)} ${r3(L.y + L.size * 0.6)}h${r3(2 * b)}" stroke="#000" stroke-width="${r3(L.size * 0.1)}"/></g>`);
+    }
+    out.push('</g>');
+  }
+  out.push('</svg>');
+  return out.join('\n');
 }

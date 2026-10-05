@@ -41,10 +41,17 @@ browsers block its ES modules. Any static server works.
     - *Follow edges* sets how closely piece borders track the target's edges
       (0 gives compact blobs).
     - *Smooth outlines* rounds off ragged borders.
-    - *Search detail* trades speed for precision. 60 pieces at 15° steps take
-      about 11 s; at 30° steps about 7 s; with no turning about 1 s.
-    - *Kerf* (in mm, at the print width under Output) offsets every cut path
-      by half the kerf and keeps pieces in the source at least a kerf apart.
+    - *Search detail* trades speed for precision. The searches run on up to 4
+      helper workers: 60 pieces at 15° steps take about 4 s (11 s on one
+      thread, with an identical result).
+    - *Min width* (mm) removes any part of a piece narrower than that (a neck,
+      a sliver, a spike) by giving it to a neighbor, so every piece can be
+      cut. Tiny nooks where pieces meet the image's edge can remain, and the
+      app says how many pixels.
+    - *Improve* (off by default) lifts the worst-fitting pieces into their best
+      spots and places whatever was in the way again, keeping a move only if
+      it helps. It matters when the source is tight: 2.3% lower total
+      difference in 2 passes with the source 1.3× the result, but 0.6% at 2×.
     - The cut sheet prints at the same scale as the layout, with each number
       turned with its piece. Turn the piece until its number is upright, and
       it fits the layout.
@@ -84,6 +91,15 @@ browsers block its ES modules. Any static server works.
   (the pieces fly into place, spinning if turned) and Recolored. *Grid* and *Numbers* draw over
   any of them.
 - **Output:**
+  - *Kerf* (mm, 0 for scissors or a blade) is the cutting beam's width. On
+    the grid and quadtree cut sheets, the pieces are spaced a kerf apart. Each
+    is printed with half a kerf of its neighbors' image as bleed, and the cuts
+    run down the middle of the gaps, so the beam removes exactly the gap and
+    every piece comes out exactly its size. Freeform pieces are kept a kerf
+    apart in the source, with cut paths half a kerf outside them.
+  - Cut sheets come as SVG or DXF (R12, mm), with the cuts in red (DXF layer
+    CUT) and the numbers to engrave in black (layer ENGRAVE). *Numbers on the
+    cut sheet* turns the engraving off.
   - *Result PNG*.
   - *Mapping CSV*: where each piece is cut, where it goes, how far it is
     turned (degrees counter-clockwise), and its match error.

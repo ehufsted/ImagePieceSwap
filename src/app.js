@@ -4,6 +4,8 @@
 
 import { DEFAULTS, OPTIMAL_WARN, planFit, withDefaults } from './pipeline.js';
 import { pieceMapSVGs, mappingCSV, freeformSVGs, freeformCSV } from './core/svg.js';
+import { buildCutSheet } from './core/cutsheet.js';
+import { cutSheetDXF } from './core/dxf.js';
 import { freeformSizes } from './freeform.js';
 import * as FV from './app/freeview.js';
 import { generateSample } from './app/samples.js';
@@ -212,13 +214,19 @@ bindRange('ffScale', (v) => `${v.toFixed(1)}×`, (v) => { FF.sourceScale = v; })
 $('ffAngle').addEventListener('change', (e) => {
   FF.angleStep = Math.max(0, Math.min(180, +e.target.value || 0)); e.target.value = FF.angleStep; updateNotes(); scheduleRun();
 });
-$('ffKerf').addEventListener('change', (e) => {
-  FF.kerf = Math.max(0, +e.target.value || 0); e.target.value = FF.kerf; updateNotes(); scheduleRun();
+$('kerf').addEventListener('change', (e) => {
+  S.kerf = Math.max(0, +e.target.value || 0); e.target.value = S.kerf; updateNotes();
+  if (isFree()) scheduleRun();   // only freeform placement depends on it; the grid sheets use it at export
 });
+$('labels').addEventListener('change', (e) => { S.labels = e.target.checked; });
 $('ffSearch').addEventListener('change', (e) => { FF.searchWidth = +e.target.value; updateNotes(); scheduleRun(); });
+$('ffMinWidth').addEventListener('change', (e) => {
+  FF.minWidth = Math.max(0, +e.target.value || 0); e.target.value = FF.minWidth; scheduleRun();
+});
+$('ffRefine').addEventListener('change', (e) => { FF.refine = +e.target.value; scheduleRun(); });
 $('printMm').addEventListener('change', (e) => {
   S.printMm = Math.max(20, +e.target.value || 200);
-  if (isFree()) { updateNotes(); if (FF.kerf > 0) scheduleRun(); }
+  if (isFree()) { updateNotes(); if (S.kerf > 0) scheduleRun(); }
 });
 
 /** Shows the controls that apply to the current layout. */
@@ -299,7 +307,7 @@ function freeNotes() {
   const lowRes = Math.max(z.SW / source.canvas.width, z.SH / source.canvas.height);
   $('gridNote').textContent = `About ${FF.pieces} pieces of ~${Math.round(each)} px (${(each * mm).toFixed(1)} mm); ` +
     `result ${z.W} × ${z.H} px (${S.printMm} mm wide); source ${z.SW} × ${z.SH} px, printed ${Math.round(z.SW * mm)} mm wide.` +
-    (FF.kerf > 0 ? ` Kerf ${(FF.kerf / mm).toFixed(1)} px.` : '') +
+    (S.kerf > 0 ? ` Kerf ${(S.kerf / mm).toFixed(1)} px.` : '') +
     (lowRes > 1.5 ? ` The source image is ${lowRes.toFixed(1)}× enlarged at this size: it will look soft.` : '');
 }
 
@@ -744,13 +752,13 @@ $('exportCsv').addEventListener('click', () => {
 function svgs() {
   if (state.out.mode === 'freeform') {
     return freeformSVGs(state.out, {
-      widthMm: S.printMm,
+      widthMm: S.printMm, labels: S.labels,
       sourceHref: state.canvases.source.toDataURL('image/png'),
       layoutHref: state.canvases.result.toDataURL('image/png'),
     });
   }
   return pieceMapSVGs(state.out.grid, state.out.pieces, {
-    widthMm: S.printMm,
+    widthMm: S.printMm, kerfMm: S.kerf, labels: S.labels,
     sourceHref: state.canvases.source.toDataURL('image/png'),
     layoutHref: state.canvases.result.toDataURL('image/png'),
   });
@@ -758,6 +766,11 @@ function svgs() {
 $('exportSrcSvg').addEventListener('click', () => {
   if (!state.out) return;
   download(`${baseName()}_cut_sheet.svg`, new Blob([svgs().source], { type: 'image/svg+xml' }));
+});
+$('exportSrcDxf').addEventListener('click', () => {
+  if (!state.out) return;
+  const sheet = buildCutSheet(state.out, { widthMm: S.printMm, kerfMm: S.kerf, labels: S.labels });
+  download(`${baseName()}_cut_sheet.dxf`, new Blob([cutSheetDXF(sheet)], { type: 'application/dxf' }));
 });
 $('exportLayoutSvg').addEventListener('click', () => {
   if (!state.out) return;

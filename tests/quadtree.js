@@ -85,9 +85,12 @@ export function run() {
 
   const { source: sSvg, layout: lSvg } = pieceMapSVGs(run1.grid, run1.pieces, { widthMm: 200 });
   const nRects = (svg) => (svg.match(/M\d+ \d+h\d+v\d+h-\d+Z/g) || []).length;
+  const nLoops = (svg) => (svg.match(/<path d="M[^"]*Z"\/>/g) || []).length;
+  const sizes = new Set([...sSvg.matchAll(/<g font-size="([\d.]+)"><text/g)].map((m) => m[1]));
   check('piece map: each sheet outlines every square and numbers it, sized to its piece',
-    nRects(sSvg) === run1.pieces.length && nRects(lSvg) === run1.pieces.length &&
-    (sSvg.match(/<text /g) || []).length === run1.pieces.length && /font-size="[\d.]+" stroke-width/.test(sSvg));
+    nLoops(sSvg) === run1.pieces.length && nRects(lSvg) === run1.pieces.length &&
+    (sSvg.match(/<text /g) || []).length === run1.pieces.length && sizes.size === run1.classes.length,
+    `${sizes.size} label sizes`);
   const csv = mappingCSV(run1.pieces).trim().split('\n');
   check('CSV: sizes and positions in pixels, a row per piece', csv[0].startsWith('piece,size_px') && csv.length === run1.pieces.length + 1);
 }

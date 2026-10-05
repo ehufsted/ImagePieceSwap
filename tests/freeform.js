@@ -4,6 +4,7 @@ import { footprint } from '../src/freeform.js';
 import { regionInfo } from '../src/core/slab.js';
 import { polyArea } from '../src/core/contour.js';
 import { edt, components } from '../src/core/edt.js';
+import { thinPixels } from '../src/core/segment.js';
 import { freeformSVGs, freeformCSV } from '../src/core/svg.js';
 
 /** Recomputes every placed piece's source footprint; returns them (null if any falls off the source). */
@@ -35,7 +36,7 @@ export function run() {
 
   const tgt = pictureRGBA(160, 100), src = noiseRGBA(200, 150, 7);
   const base = { layout: 'freeform', outWidth: 240, printMm: 240, colorMatch: { mode: 'off' },
-    freeform: { pieces: 16, searchWidth: 60, sourceScale: 2.5, angleStep: 90, follow: 0.5, smooth: 1, kerf: 0 } };
+    freeform: { pieces: 16, searchWidth: 60, sourceScale: 2.5, angleStep: 90, follow: 0.5, smooth: 1 }, kerf: 0 };
   const out = runPipeline(src, tgt, base);
   const { W, H, n, f } = out.grid;
   check('sizes: output = f x work, source = scale x target at the same pixel scale',
@@ -74,7 +75,8 @@ export function run() {
   const { source: sSvg, layout: lSvg } = freeformSVGs(out, { widthMm: 240 });
   const turnedLabels = (sSvg.match(/<g transform="rotate\(/g) || []).length;
   check('cut sheet: one cut path and one number per placed piece; turned pieces\' numbers turned with them',
-    (sSvg.match(/<path d="M[^"]*Z"/g) || []).length === out.stats.placed && (sSvg.match(/<text /g) || []).length === out.stats.placed &&
+    (sSvg.match(/<path d="M[^"]*Z"/g) || []).length === out.pieces.reduce((t, p) => t + (p.placed ? p.cut.length : 0), 0) &&
+    (sSvg.match(/<text /g) || []).length === out.stats.placed &&
     turnedLabels === out.stats.turned, `${turnedLabels} turned numbers`);
   check('cut sheet printed at the same scale: source width / result width in mm = source px / result px',
     sSvg.includes(`width="${600}mm"`) && lSvg.includes('width="240mm"'));
@@ -88,7 +90,7 @@ export function run() {
   check('two runs are identical', again.images.result.data.every((v, i) => v === out.images.result.data[i]));
 
   // kerf: 3 output pixels (printMm = W, so 1 mm = 1 px)
-  const kerfRun = runPipeline(src, tgt, { ...base, freeform: { ...base.freeform, kerf: 3, angleStep: 30 } });
+  const kerfRun = runPipeline(src, tgt, { ...base, kerf: 3, freeform: { ...base.freeform, angleStep: 30 } });
   const kfps = footprints(kerfRun);
   const gap = minGap(kerfRun, kfps);
   check('kerf 3 px at 30° steps: every two pieces\' source more than 3 px apart', kerfRun.stats.kerfPx === 3 && gap > 3,
@@ -100,7 +102,7 @@ export function run() {
   check('the cut outline (grown by half the kerf) is larger', aCut > aEdge * 1.02, `${num(aCut, 0)} vs ${num(aEdge, 0)}`);
 
   // too small a source: pieces left out, and the app is told
-  const tight = runPipeline(src, tgt, { ...base, freeform: { ...base.freeform, sourceScale: 1.05, kerf: 6, pieces: 30 } });
+  const tight = runPipeline(src, tgt, { ...base, kerf: 6, freeform: { ...base.freeform, sourceScale: 1.05, pieces: 30 } });
   const unplaced = tight.pieces.filter((p) => !p.placed);
   let black = true;
   for (const p of unplaced) {
@@ -111,6 +113,21 @@ export function run() {
   }
   check('source barely larger than the target, big kerf: some pieces left out, noted, and left black',
     unplaced.length > 0 && tight.notes.some((t) => /did not fit/.test(t)) && black, `${unplaced.length}/${tight.grid.n} left out`);
+
+  // min width (mm at the print width; here 1 mm = 1 px) and improvement passes; kerf still holds afterwards
+  const mw = runPipeline(src, tgt, { ...base, kerf: 2, freeform: { ...base.freeform, follow: 1, minWidth: 6, angleStep: 30, refine: 0 } });
+  const thinLeft = thinPixels(mw.labels, mw.grid.W, mw.grid.H, mw.grid.n, 3).reduce((a, v) => a + v, 0);
+  check('min width 6 mm: no part of any piece thinner than 6 px', thinLeft === 0 && mw.stats.thinLeft === 0,
+    `${thinLeft} thin px, ${mw.grid.n} pieces`);
+  const better = runPipeline(src, tgt, { ...base, kerf: 2, freeform: { ...base.freeform, follow: 1, minWidth: 6, angleStep: 30, refine: 2 } });
+  const r = better.stats.refine;
+  check('improve 2 passes: total difference never higher; every piece still placed', r.after <= r.before + 1e-9 &&
+    better.stats.placed === better.grid.n, `${r.accepted}/${r.tried} moves kept, ${num(100 * (1 - r.after / r.before), 1)}% lower`);
+  const bf = footprints(better), bseen = new Uint8Array(better.source.W * better.source.H);
+  let bOverlap = 0;
+  for (const fp of bf) for (const q of fp) { if (bseen[q]) bOverlap++; bseen[q] = 1; }
+  check('after improving: still no shared source, and pieces still more than the kerf apart', bOverlap === 0 && minGap(better, bf) > 2,
+    `closest ${num(minGap(better, bf), 2)} px`);
 
   const lum = runPipeline(src, tgt, { ...base, compare: 'lum', colorMatch: { mode: 'hist', lightnessOnly: true } });
   check('compare on lightness, with lightness color match: all placed', lum.stats.placed === lum.grid.n && lum.stats.errorUnit === 'ΔL');

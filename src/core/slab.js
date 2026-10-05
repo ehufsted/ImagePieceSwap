@@ -237,9 +237,25 @@ export function blur2(T, C, w, h) {
   return out;
 }
 
+/** Candidate order everywhere: score, then kernel, then row, then column (what one SlabSearch gives). */
+export const byScore = (a, b) => a.score - b.score || a.k - b.k || a.uy - b.uy || a.ux - b.ux;
+
+/**
+ * Merges candidate lists from searches over DISJOINT sets of kernels (k already
+ * mapped back to the full list): the same as one search over all of them, since
+ * each kernel's local minima do not depend on the others.
+ */
+export function mergeCandidates(lists, keep) {
+  return lists.flat().sort(byScore).slice(0, keep);
+}
+
 /**
  * Placement search over the source: one level when the source is small, else
  * coarse (half size, FFT) then fine (direct, +-2 px). Keeps the used map.
+ *
+ * The FFT part can run elsewhere (the worker's pool of helpers): fftLevel() is
+ * the raster it searches, fftUsed() the used map at that level, and refine()
+ * turns its candidates into placements. search() does all of it here.
  */
 export class Placer {
   constructor(S, C, sw, sh, { coarse = Math.min(sw, sh) >= 96 } = {}) {
@@ -247,13 +263,22 @@ export class Placer {
     this.used = new Uint8Array(sw * sh);
     if (coarse) {
       const h2 = halve(S, C, sw, sh);
-      this.c = { w: h2.w, h: h2.h, search: new SlabSearch(h2.S, C, h2.w, h2.h), used: new Uint8Array(h2.w * h2.h) };
+      this.level = { S: h2.S, C, w: h2.w, h: h2.h, coarse: true };
+      this.levelUsed = new Uint8Array(h2.w * h2.h);
     } else {
-      this.fine = new SlabSearch(S, C, sw, sh);
+      this.level = { S, C, w: sw, h: sh, coarse: false };
+      this.levelUsed = this.used;
     }
+    this.local = null;
   }
 
-  get coarse() { return !!this.c; }
+  get coarse() { return this.level.coarse; }
+
+  /** The raster the FFT search runs on. */
+  fftLevel() { return this.level; }
+
+  /** The used map at the FFT level. */
+  fftUsed() { return this.levelUsed; }
 
   /** Direct difference of kernel K at u, or Infinity if it leaves the source or touches used source. */
   score(K, ux, uy) {
@@ -274,15 +299,14 @@ export class Placer {
     return s / K.count;
   }
 
-  /**
-   * Best placements, sorted, at most `keep`: {score, ux, uy, k} in full search
-   * resolution, k indexing `kernels` (and `coarseKernels`, angle for angle).
-   */
-  search(kernels, coarseKernels, keep = 24) {
-    if (!this.c) return this.fine.search(kernels, keep);
-    const coarse = this.c.search.search(coarseKernels, 2 * keep);
+  /** How many FFT-level candidates to ask for, to end with `keep` placements. */
+  fftKeep(keep) { return this.coarse ? 2 * keep : keep; }
+
+  /** FFT-level candidates -> placements at search resolution, sorted, at most `keep`. */
+  refine(kernels, fftCands, keep) {
+    if (!this.coarse) return fftCands.slice(0, keep);
     const out = [], seen = new Set();
-    for (const cand of coarse) {
+    for (const cand of fftCands) {
       const K = kernels[cand.k];
       let best = null;
       for (let uy = 2 * cand.uy - 2; uy <= 2 * cand.uy + 2; uy++) {
@@ -297,19 +321,36 @@ export class Placer {
       seen.add(key);
       out.push(best);
     }
-    out.sort((a, b) => a.score - b.score);
-    return out.slice(0, keep);
+    return out.sort(byScore).slice(0, keep);
+  }
+
+  /**
+   * Best placements, sorted, at most `keep`: {score, ux, uy, k} in full search
+   * resolution, k indexing `kernels` (and `coarseKernels`, angle for angle).
+   * All in this thread.
+   */
+  search(kernels, coarseKernels, keep = 24) {
+    if (!this.local) {
+      const L = this.level;
+      this.local = new SlabSearch(L.S, L.C, L.w, L.h);
+      this.local.setUsed(this.levelUsed);
+    }
+    const c = this.local.search(this.coarse ? coarseKernels : kernels, this.fftKeep(keep));
+    return this.refine(kernels, c, keep);
   }
 
   /** Marks source as used (the caller grows it by any margin first). */
   setUsed(U) {
     this.used = U;
-    if (!this.c) { this.fine.setUsed(U); return; }
-    const { w, h, used } = this.c;
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      const q = 2 * y * this.sw + 2 * x;
-      used[y * w + x] = U[q] || U[q + 1] || U[q + this.sw] || U[q + this.sw + 1] ? 1 : 0;
+    if (this.coarse) {
+      const { w, h } = this.level, used = this.levelUsed;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const q = 2 * y * this.sw + 2 * x;
+        used[y * w + x] = U[q] || U[q + 1] || U[q + this.sw] || U[q + this.sw + 1] ? 1 : 0;
+      }
+    } else {
+      this.levelUsed = U;
     }
-    this.c.search.setUsed(used);
+    if (this.local) this.local.setUsed(this.levelUsed);
   }
 }

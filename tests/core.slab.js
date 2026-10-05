@@ -1,5 +1,5 @@
 import { section, check, num, randFloats, mkRand } from './runner.js';
-import { angles, regionInfo, buildKernel, SlabSearch, directScore, Placer, blur2 } from '../src/core/slab.js';
+import { angles, regionInfo, buildKernel, SlabSearch, directScore, Placer, blur2, mergeCandidates } from '../src/core/slab.js';
 
 /** A w x h label map of nx x ny blobs with wavy borders (so pieces are not rectangles). */
 function blobs(w, h, nx, ny) {
@@ -131,6 +131,20 @@ export function run() {
     }
     check('coarse to fine (half-size FFT, then +-2 px direct): planted pieces found exactly, score 0', placer.coarse && exact === n,
       `${exact}/${n}`);
+  }
+
+  // angles dealt out to 3 searches (as the worker pool does) and merged = one search over all of them
+  {
+    const ks = angles(30).map((th) => buildKernel(labels, w, h, T0, C, 4, info[4], th));
+    const one = new SlabSearch(S, C, sw, sh).search(ks, 20);
+    const parts = [0, 1, 2].map((j) => {
+      const idx = ks.map((_, i) => i).filter((i) => i % 3 === j);
+      return new SlabSearch(S, C, sw, sh).search(idx.map((i) => ks[i]), 20).map((c) => ({ ...c, k: idx[c.k] }));
+    });
+    const merged = mergeCandidates(parts, 20);
+    check('angles split over 3 searches and merged = one search over all 12 (same places, same order)',
+      merged.length === one.length && merged.every((c, i) => c.k === one[i].k && c.ux === one[i].ux && c.uy === one[i].uy && c.score === one[i].score),
+      `${one.length} candidates`);
   }
 
   const L1 = Float32Array.from({ length: w * h }, (_, i) => T0[3 * i]);

@@ -20,7 +20,7 @@ import { recolor } from './core/paletteSwap.js';
 import { solveGreedy, solveOptimal } from './core/assign.js';
 import { buildPieces } from './core/pieces.js';
 import { allowedTurns, turnThumbs } from './core/turn.js';
-import { runFreeform, FREEFORM_DEFAULTS } from './freeform.js';
+import { runFreeform, runFreeformAsync, FREEFORM_DEFAULTS } from './freeform.js';
 import { quadSplit, matchQuadtree, QUAD_DEFAULTS } from './quadtree.js';
 import { assemble } from './core/assemble.js';
 
@@ -29,6 +29,8 @@ export const DEFAULTS = {
   freeform: { ...FREEFORM_DEFAULTS },
   quad: { ...QUAD_DEFAULTS },
   printMm: 200,          // print width of the result, for the SVGs and the kerf
+  kerf: 0,               // mm: the cutting beam's width (0 for scissors or a blade)
+  labels: true,          // numbers engraved on the cut sheet
   cols: 24,
   rows: 24,
   square: true,
@@ -79,6 +81,17 @@ export function planFit(srcW, srcH, tgtW, tgtH, settings) {
   }
   const g = gridFor(tgtW, tgtH, s);
   return { g, fit: fitSource(srcW, srcH, g.W / g.H, { ...s.crop, autoRotate: s.autoRotate }) };
+}
+
+/**
+ * runPipeline, with freeform's searches spread over `pool` (src/searchPool.js)
+ * when one is given. The worker uses this; the result is the same.
+ */
+export async function runPipelineAsync(srcRGBA, tgtRGBA, settings = {}, { onProgress = () => {}, pool = null } = {}) {
+  if (settings.layout === 'freeform' && pool) {
+    return runFreeformAsync(srcRGBA, tgtRGBA || srcRGBA, withDefaults({ ...settings, sameImage: false }), { onProgress, pool });
+  }
+  return runPipeline(srcRGBA, tgtRGBA, settings, { onProgress });
 }
 
 /**

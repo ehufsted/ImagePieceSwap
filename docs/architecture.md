@@ -194,6 +194,48 @@ source is a slab they are cut from, with waste.
   its size after the beam's width. Areas match the pixel count within 4%.
 - **When the source is too small**, pieces that fit nowhere are left out,
   black in the result, and the app says how many.
+- **Minimum width** (`segment.enforceMinWidth`). Each piece is opened with a
+  disc of radius r = minWidth/2. Pixels more than r/2 beyond the opened shape
+  are too thin: necks, spikes, and corners sharper than about 70°. A
+  square's corner, which loses 0.41 r to any opening, is not. Only counting
+  "removed by the opening" flagged every corner, and 484 of 2,400 pixels
+  in the test case. Thin pixels go to the neighboring piece, spreading in
+  from it, which fills a spike's sides or cuts a neck. Then the pieces are
+  repaired (a cut neck's far lobe joins a neighbor) and it repeats. A nook
+  where two pieces meet the image's edge can flip back and forth between
+  them, so a few pixels may remain (4 of 484 in the test); the app reports
+  them.
+- **Improve** lifts the worst 15% of pieces, one at a time, into their best
+  spot with nothing else in the way. Whatever is in the way (pieces whose
+  source, grown by the kerf, the new spot touches; at most 3) is lifted and
+  placed again, and the move is kept only if the total difference of all of
+  them falls. The used maps are rebuilt from the pieces after each lift.
+  Measured: it matters only when pieces compete for the source.
+- **Parallel search.** Placement is a generator that YIELDS each FFT search.
+  `runFreeform` answers in this thread (the harness's path); the app's worker
+  answers through `searchPool.js`, which deals the angles round-robin to up to
+  4 helper workers and merges their lists. Each angle's local minima do not
+  depend on the others, so the merged list is exactly the single list (same
+  places, same order: the harness checks it). In the app, the pool's result
+  matched the single-thread run in every pixel and placement, in 3.75 s
+  against 11.3 s.
+
+## The cut sheet: one model, two formats
+
+`core/cutsheet.js` builds the cut sheet once (what is printed, cut, and
+engraved), and `svg.cutSheetSVG` and `dxf.cutSheetDXF` both draw it, so the
+two cannot disagree. The SVG groups `print`, `cut` (red hairline) and
+`engrave` (black) are what laser software reads as layers. The DXF has layers
+CUT and ENGRAVE, with y flipped (DXF's y runs up). The same flip negates
+every text angle; the harness reads the file back and checks both.
+
+**Kerf on grid and quadtree sheets.** Neighbors there share an edge, so a beam
+k wide along it would take k/2 from each. Instead the sheet spaces the pieces
+k apart. Each piece is printed with k/2 of its real neighbors' pixels as bleed
+(a clip of the one source image, not a copy), and the cut runs down the middle
+of each gap. A grid's cuts stay straight lines through the whole sheet, one
+per gap. The harness measures every tile edge at exactly k/2 from its cut, and
+checks that no two quadtree cut rectangles overlap.
 
 ## Quadtree pieces
 
