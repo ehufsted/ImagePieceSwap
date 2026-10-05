@@ -66,7 +66,9 @@ browsers block its ES modules. Any static server works.
     - Print the cut sheet on the front and the *Back print* on the reverse,
       turning the page over left to right. The *Layout* is the solution for
       B: where each numbered piece goes, back up.
-    - Views: A, B, A′, B′, and all four side by side.
+    - Views: A, B, A′, B′, all four side by side, and an animation of the
+      whole story: A, turned over to A′, the pieces rearranged into B (turning
+      upright as they go), and turned over to B′.
 - **Tabs** (Grid and Two-sided) cut the pieces as jigsaw pieces that still
   fit every slot of their kind: every inner piece is the same shape, and the
   border stays straight, so edge and corner pieces go only where their flat

@@ -9,7 +9,7 @@ import { cutSheetDXF } from './core/dxf.js';
 import { freeformSizes } from './freeform.js';
 import * as FV from './app/freeview.js';
 import { generateSample } from './app/samples.js';
-import { schedule as animSchedule, drawFrame } from './app/animate.js';
+import { schedule as animSchedule, drawFrame, twoSidedSchedule, backSprites, drawTwoSidedFrame } from './app/animate.js';
 import { allowedTurns } from './core/turn.js';
 import { maskSet, frameSides, tabbedCuts } from './core/tabs.js';
 
@@ -249,8 +249,6 @@ function applyLayout() {
   const lbl = isTwo() ? { source: 'A', target: 'B', result: 'A′' } : { source: 'Source', target: 'Target', result: 'Result' };
   for (const [v, t] of Object.entries(lbl)) document.querySelector(`#viewSeg [data-view=${v}]`).textContent = t;
   document.querySelector('#viewSeg [data-view=bprime]').hidden = !isTwo();
-  document.querySelector('#viewSeg [data-view=animate]').hidden = isTwo();
-  if (isTwo() && state.view === 'animate') setView('result');
   if (!isTwo() && state.view === 'bprime') setView('result');
   $('exportBpPng').hidden = !isTwo(); $('exportBackSvg').hidden = !isTwo();
   $('cropSection').hidden = free;
@@ -387,8 +385,15 @@ function onDone(out) {
   };
   if (out.mode === 'freeform') state.sprites = FV.buildSprites(out, state.canvases.result);
   else {
-    state.anim.start = animSchedule(out);
-    state.sprites = out.mode === 'grid' && tabsOn(out) ? tabSprites(out, state.canvases.source) : null;
+    if (out.mode === 'twosided') {
+      state.anim.start = twoSidedSchedule(out);
+      const g = out.grid;
+      state.sprites = backSprites(out, state.canvases.result,
+        tabsOn(out) ? maskSet(out.settings.tabs.style, g, out.settings.tabs.size) : null, (id) => frameSides(id, g));
+    } else {
+      state.anim.start = animSchedule(out);
+      state.sprites = out.mode === 'grid' && tabsOn(out) ? tabSprites(out, state.canvases.source) : null;
+    }
   }
   const recBtn = document.querySelector('#viewSeg [data-view=recolored]');
   recBtn.hidden = !out.images.recolored;
@@ -468,6 +473,7 @@ const TWO_HINTS = {
   result: 'A′: the backs, as printed (turn the A puzzle over)',
   bprime: 'B′: the fronts, once the B puzzle is turned over',
   compare: 'A · A′ (top), B · B′ (bottom)',
+  animate: 'A, turned over to A′, rearranged into B, turned over to B′',
   recolored: 'A recolored toward B, for matching',
 };
 
@@ -747,7 +753,8 @@ function render() {
   if (v === 'compare') { drawCompare(); return; }
   const ctx = prepare(g.W, g.H);
   if (v === 'animate') {
-    drawFrame(ctx, state.out, state.anim.start, C.source, C.target, state.anim.t, state.sprites);
+    if (state.out.mode === 'twosided') drawTwoSidedFrame(ctx, state.out, C, state.sprites, state.anim.start, state.anim.t);
+    else drawFrame(ctx, state.out, state.anim.start, C.source, C.target, state.anim.t, state.sprites);
     $('animT').value = Math.round(state.anim.t * 1000);
     return;
   }
@@ -803,7 +810,9 @@ function play(on) {
   if (a.t >= 1) a.t = 0;
   a.last = performance.now();
   const step = (now) => {
-    a.t = Math.min(1, a.t + (now - a.last) / 1000 / ANIM_SECONDS);
+    // the two-sided story has five acts: give it longer
+    const secs = state.out && state.out.mode === 'twosided' ? 9 : ANIM_SECONDS;
+    a.t = Math.min(1, a.t + (now - a.last) / 1000 / secs);
     a.last = now;
     render();
     if (a.t < 1 && a.playing) a.raf = requestAnimationFrame(step);
