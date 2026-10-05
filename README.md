@@ -52,6 +52,20 @@ browsers block its ES modules. Any static server works.
       spots and places whatever was in the way again, keeping a move only if
       it helps. It matters when the source is tight: 2.3% lower total
       difference in 2 passes with a source 3.2× the result's area, but 0.6% at 7.6×.
+    - *Edit by hand* lets you move the pieces yourself, starting from the
+      automatic layout.
+      - In the Source view, drag a piece to choose where it is cut from, and
+        scroll over it to turn it to any angle. The result updates as you go.
+      - Arrow keys nudge the selected piece and `[` / `]` turn it; Delete
+        takes it off the source.
+      - Click a piece in the Result or Target view to select it. *Clear all*
+        empties the source; then place a selected piece by clicking the
+        source.
+      - *Fine-tune* (one piece, or all) searches close to where each sits, at
+        any position and angle, for the best fit, never onto another piece. A
+        piece that clashes is moved to the nearest free spot.
+      - Pieces that overlap, or sit closer than the kerf, are outlined in red
+        and counted in the footer. Exports use the pieces where you put them.
     - The cut sheet prints at the same scale as the layout, with each number
       turned with its piece. Turn the piece until its number is upright, and
       it fits the layout.

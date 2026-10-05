@@ -237,6 +237,27 @@ of each gap. A grid's cuts stay straight lines through the whole sheet, one
 per gap. The harness measures every tile edge at exactly k/2 from its cut, and
 checks that no two quadtree cut rectangles overlap.
 
+## Freeform by hand (src/manual.js)
+
+- **The same score as the automatic search.** The freeform result carries
+  what the search compared (`out.manual`): the search-resolution target, the
+  recolored source in the compare space, and the piece labels. A placement
+  (any position, any angle) is scored over the piece's own search pixels,
+  reading the source bilinearly. At the automatic layout's own spots it
+  agrees with the search's score to 0.3%.
+- **Fine-tune** runs a coarse grid around the piece (±3 search pixels, ±4° in
+  five steps), then a pattern search with halving steps from the best six,
+  down to 0.05 search pixels and 0.05°. The best candidate that is free, and
+  no worse than where the piece is, is taken. A piece that clashes must move,
+  so it takes the best free one at all, looking out to 24 search pixels. On
+  noise planted in noise, a piece knocked 2 px and 3° off is found again to
+  0.1 px and 0.2°.
+- **Clashes, live.** `Occupancy` counts, per source pixel, how many pieces'
+  zones cover it (a zone is the piece's source grown by the kerf). Two pieces
+  clash when one's source lies in the other's zone. Moving a piece updates
+  only its own counts, so dragging stays cheap. The automatic layout, kept a
+  kerf apart by construction, shows no clashes.
+
 ## Two-sided puzzles
 
 Each piece is a pair: an A tile on the front, a B tile on the back. Turning the

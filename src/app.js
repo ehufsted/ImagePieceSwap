@@ -8,6 +8,7 @@ import { buildCutSheet, buildBackSheet } from './core/cutsheet.js';
 import { cutSheetDXF } from './core/dxf.js';
 import { freeformSizes } from './freeform.js';
 import * as FV from './app/freeview.js';
+import { placementCost, fineTune, Occupancy, renderPiece, errorOf, pieceAtSource, pieceAtTarget } from './manual.js';
 import { generateSample } from './app/samples.js';
 import { schedule as animSchedule, drawFrame, twoSidedSchedule, backSprites, drawTwoSidedFrame } from './app/animate.js';
 import { allowedTurns } from './core/turn.js';
@@ -35,6 +36,7 @@ const state = {
   anim: { t: 0, playing: false, start: null, raf: 0, last: 0 },
   turned: null,                            // {key, canvas}: the source turned for the Source view
   sprites: null,                           // freeform: one canvas per piece, for the animation
+  edit: { sel: -1, occ: null, img: null, drag: null, edited: false },   // freeform, by hand
   layout: null,                            // last drawn view geometry, for pointer mapping
 };
 window.ips = state; // for poking at from the console / a test driver
@@ -425,6 +427,7 @@ function onDone(out) {
   $('statTurned').textContent = `${st.turned} / ${g.n}`;
   $('statTime').textContent = `${(out.timing.total / 1000).toFixed(2)} s`;
   $('fitNote').textContent = out.notes.join(' ');
+  if (out.mode === 'freeform' && $('ffManual').checked) startEditing();
   render();
   setStatus('ready');
 }
@@ -492,6 +495,10 @@ function setView(v) {
   $('animControls').hidden = v !== 'animate';
   $('hint').textContent = (isFree() ? FREE_HINTS : isTwo() ? TWO_HINTS : HINTS)[v] || '';
   $('view').classList.toggle('drag', v === 'source' && !isFree());
+  // pieces moved by hand: the animation's pieces come from the result as it is now
+  if (v === 'animate' && state.out && state.out.mode === 'freeform' && state.edit.edited) {
+    state.sprites = FV.buildSprites(state.out, state.canvases.result);
+  }
   if (v === 'animate') { state.anim.t = 0; play(true); } else play(false);
   render();
 }
@@ -708,6 +715,7 @@ function renderFree() {
     const ctx = prepare(SW, SH);
     ctx.drawImage(v === 'recolored' && C.recolored ? C.recolored : C.source, 0, 0, SW, SH);
     FV.drawOutlines(ctx, out.pieces, 'cut', state.layout.scale, FV.toSource, '#ababff');
+    editOverlay(ctx, out, 'src');
     if (showNum) FV.drawNumbers(ctx, out, 'src', state.layout.scale);
     return;
   }
@@ -740,8 +748,186 @@ function renderFree() {
   const ctx = prepare(W, H);
   ctx.drawImage(v === 'target' ? C.target : C.result, 0, 0);
   if (showOut) FV.drawOutlines(ctx, out.pieces, 'outline', state.layout.scale);
+  editOverlay(ctx, out, 'dst');
   if (showNum) FV.drawNumbers(ctx, out, 'dst', state.layout.scale);
 }
+
+// ---------- freeform, by hand ----------
+
+const editing = () => isFree() && $('ffManual').checked && state.out && state.out.mode === 'freeform';
+
+/** Clashing pieces in red, the selected one in yellow (on the source, or in place). */
+function editOverlay(ctx, out, where) {
+  if (!editing()) return;
+  const E = state.edit, sc = state.layout.scale;
+  const pick = (ids) => out.pieces.filter((p) => ids.includes(p.id) && (where === 'dst' || p.placed));
+  const map = where === 'src' ? FV.toSource : null;
+  const key = where === 'src' ? 'cut' : 'outline';
+  if (E.occ) {
+    const bad = E.occ.clashes();
+    if (bad.length) FV.drawOutlines(ctx, pick(bad), key, sc / 1.6, map, '#ff4040');
+  }
+  if (E.sel >= 0) FV.drawOutlines(ctx, pick([E.sel]), key, sc / 2.2, map, '#ffd84a');
+}
+
+/** Ready to edit the result in hand: the used-source map and the result's pixels. */
+function startEditing() {
+  const out = state.out, E = state.edit;
+  E.occ = new Occupancy(out);
+  E.img = state.canvases.result.getContext('2d').getImageData(0, 0, out.grid.W, out.grid.H);
+  E.sel = -1; E.edited = false;
+  editStats();
+}
+
+/** A piece moved (or was placed or removed): redraw it, re-score it, recount. */
+function pieceChanged(id) {
+  const out = state.out, E = state.edit, p = out.pieces[id];
+  renderPiece(out, E.img.data, out.images.source.data, p);
+  const [x0, y0, x1, y1] = p.bbox;
+  state.canvases.result.getContext('2d').putImageData(E.img, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+  E.occ.set(id);
+  if (p.placed) {
+    p.cost = placementCost(out.manual, p, p.u[0], p.u[1], p.theta);
+    p.error = Number.isFinite(p.cost) ? errorOf(out.manual, p.cost) : 0;
+    p.turnDeg = Math.round((((p.theta * 180) / Math.PI) % 360 + 360) % 360 * 1000) / 1000;
+  }
+  E.edited = true;
+  editStats();
+}
+
+function editStats() {
+  const out = state.out, E = state.edit, n = out.grid.n;
+  const placed = out.pieces.filter((p) => p.placed);
+  const clashes = E.occ ? E.occ.clashes().length : 0;
+  $('statPieces').textContent = `${placed.length} / ${n} pieces placed` + (clashes ? ` · ${clashes} clashing` : '');
+  $('statPieces').className = placed.length < n || clashes ? 'warn' : '';
+  $('statErr').textContent = `${(placed.reduce((a, p) => a + p.error, 0) / Math.max(1, placed.length)).toFixed(1)} ${out.stats.errorUnit}`;
+  $('statTurned').textContent = `${placed.filter((p) => Math.abs(p.turnDeg) > 1e-6 && Math.abs(p.turnDeg - 360) > 1e-6).length} / ${n}`;
+  $('ffTuneOne').disabled = !(E.sel >= 0 && out.pieces[E.sel].placed);
+  out.stats.placed = placed.length;
+}
+
+function select(id) {
+  state.edit.sel = id;
+  editStats();
+  render();
+}
+
+/** Client coordinates -> drawing coordinates of the view canvas (source or output pixels). */
+function toView(e) {
+  const r = $('view').getBoundingClientRect(), s = state.layout.scale;
+  return [(e.clientX - r.left) / s, (e.clientY - r.top) / s];
+}
+
+$('ffManual').addEventListener('change', (e) => {
+  $('ffManualGroup').hidden = !e.target.checked;
+  if (e.target.checked && state.out && state.out.mode === 'freeform') { startEditing(); if (state.view !== 'source') setView('source'); }
+  render();
+});
+
+$('view').addEventListener('pointerdown', (e) => {
+  if (!editing()) return;
+  const out = state.out, E = state.edit, [x, y] = toView(e);
+  if (state.view === 'source') {
+    const id = pieceAtSource(out, x, y);
+    if (id >= 0) {
+      select(id);
+      E.drag = { id, x, y, u: [...out.pieces[id].u] };
+      try { $('view').setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
+    } else if (E.sel >= 0 && !out.pieces[E.sel].placed) {
+      const p = out.pieces[E.sel];
+      p.placed = true; p.u = [x, y]; p.theta = 0;
+      pieceChanged(p.id);
+      render();
+    }
+  } else if (state.view === 'result' || state.view === 'target') {
+    const id = pieceAtTarget(out, x, y);
+    if (id >= 0) select(id);
+  }
+});
+let dragFrame = 0;
+$('view').addEventListener('pointermove', (e) => {
+  const E = state.edit;
+  if (!editing() || !E.drag) return;
+  const [x, y] = toView(e), p = state.out.pieces[E.drag.id];
+  p.u = [E.drag.u[0] + x - E.drag.x, E.drag.u[1] + y - E.drag.y];
+  if (!dragFrame) dragFrame = requestAnimationFrame(() => { dragFrame = 0; pieceChanged(p.id); render(); });
+});
+const endEditDrag = () => { state.edit.drag = null; };
+$('view').addEventListener('pointerup', endEditDrag);
+$('view').addEventListener('pointercancel', endEditDrag);
+$('view').addEventListener('wheel', (e) => {
+  if (!editing() || state.view !== 'source') return;
+  const out = state.out, [x, y] = toView(e);
+  const id = pieceAtSource(out, x, y);
+  const target = id >= 0 ? id : state.edit.sel;
+  if (target < 0 || !out.pieces[target].placed) return;
+  e.preventDefault();
+  if (id >= 0) state.edit.sel = id;
+  const p = out.pieces[target];
+  p.theta += (Math.sign(e.deltaY) * (e.shiftKey ? 0.2 : 1) * Math.PI) / 180;
+  pieceChanged(p.id);
+  render();
+}, { passive: false });
+window.addEventListener('keydown', (e) => {
+  if (!editing() || state.edit.sel < 0 || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
+  const p = state.out.pieces[state.edit.sel], step = e.shiftKey ? 5 : 1;
+  const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+  if (p.placed && moves[e.key]) { p.u = [p.u[0] + moves[e.key][0], p.u[1] + moves[e.key][1]]; }
+  else if (p.placed && (e.key === '[' || e.key === ']')) p.theta += ((e.key === ']' ? 1 : -1) * (e.shiftKey ? 0.2 : 1) * Math.PI) / 180;
+  else if (e.key === 'Delete' || e.key === 'Backspace') p.placed = false;
+  else return;
+  e.preventDefault();
+  pieceChanged(p.id);
+  render();
+});
+
+function tune(id) {
+  const out = state.out, p = out.pieces[id], E = state.edit;
+  if (!p.placed) return null;
+  const free = (x, y, t) => E.occ.isFree(id, x, y, t);
+  let r = fineTune(out.manual, p, free);
+  // a piece that clashes where it is must move: look further out for a free spot, whatever it costs
+  if (!r.moved && E.occ.clashes().includes(id)) {
+    for (const radius of [6, 12, 24]) {
+      r = fineTune(out.manual, p, free, { radius, anyCost: true });
+      if (r.moved) break;
+    }
+    r.cleared = r.moved;
+  }
+  if (r.moved) { p.u = [r.ux, r.uy]; p.theta = r.theta; pieceChanged(id); }
+  return r;
+}
+$('ffTuneOne').addEventListener('click', () => {
+  if (!editing() || state.edit.sel < 0) return;
+  const r = tune(state.edit.sel);
+  render();
+  const e = (c) => (Number.isFinite(c) ? errorOf(state.out.manual, c).toFixed(1) : '—');
+  if (r) {
+    setStatus(r.cleared ? `moved clear of the other pieces: difference ${e(r.before)} → ${e(r.cost)}`
+      : r.moved ? `fine-tuned: difference ${e(r.before)} → ${e(r.cost)}`
+        : state.edit.occ.clashes().includes(state.edit.sel) ? 'no free spot nearby: drag it somewhere clear' : 'already at its best nearby spot');
+  }
+});
+$('ffTuneAll').addEventListener('click', () => {
+  if (!editing()) return;
+  const ids = state.out.pieces.filter((p) => p.placed).map((p) => p.id);
+  let k = 0, better = 0;
+  const step = () => {
+    for (let t = 0; t < 3 && k < ids.length; t++, k++) { const r = tune(ids[k]); if (r && r.moved) better++; }
+    setStatus(`fine-tuning ${k}/${ids.length}…`);
+    render();
+    if (k < ids.length) setTimeout(step, 0); else setStatus(`fine-tuned: ${better} of ${ids.length} pieces moved to a better spot`);
+  };
+  step();
+});
+$('ffClear').addEventListener('click', () => {
+  if (!editing()) return;
+  for (const p of state.out.pieces) { if (p.placed) { p.placed = false; pieceChanged(p.id); } }
+  state.edit.sel = -1;
+  editStats();
+  render();
+});
 
 function render() {
   const v = state.view;

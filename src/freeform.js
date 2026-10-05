@@ -446,6 +446,8 @@ export function* freeformSteps(srcRGBA, tgtRGBA, s, onProgress = () => {}) {
     },
     notes,
     timing,
+    // for editing by hand (core/manual.js): what the search compared, at its resolution
+    manual: { T: T.d, S: Sc.d, C, w, h, sw, sh, f, labelsW: labels, scale, kerfPx },
   };
 }
 
