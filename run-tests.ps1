@@ -39,7 +39,7 @@ if (-not $Browser -or -not (Test-Path $Browser)) {
 $server = Start-Job -ScriptBlock {
   param($r, $p) powershell -NoProfile -ExecutionPolicy Bypass -File "$r\serve.ps1" -Port $p
 } -ArgumentList $root, $Port
-$profileDir = Join-Path $env:TEMP ("ips-tests-" + [guid]::NewGuid().ToString('N'))
+$profileDir = Join-Path $env:TEMP ("cc-tests-" + [guid]::NewGuid().ToString('N'))
 $code = 2
 try {
   # wait until the server answers, up to 15 s

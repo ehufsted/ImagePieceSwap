@@ -1,4 +1,4 @@
-# ImagePieceSwap
+# ChimeraCollage
 
 An HTML5 app that cuts one image into pieces and rearranges them to rebuild
 another. The pieces are only moved, never recolored or redrawn, so the result is

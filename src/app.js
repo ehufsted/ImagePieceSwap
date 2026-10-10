@@ -39,7 +39,7 @@ const state = {
   edit: { sel: -1, occ: null, img: null, drag: null, edited: false, tuning: false },   // freeform, by hand
   layout: null,                            // last drawn view geometry, for pointer mapping
 };
-window.ips = state; // for poking at from the console / a test driver
+window.cc = state; // for poking at from the console / a test driver
 
 // ---------- images ----------
 
@@ -218,7 +218,12 @@ bindRange('qCols', (v) => v, (v) => { S.quad.cols = v; });
 bindRange('qLevels', (v) => v, (v) => { S.quad.levels = v; });
 bindRange('qPieces', (v) => v, (v) => { S.quad.pieces = v; });
 const FF = S.freeform;
-bindRange('ffPieces', (v) => v, (v) => { FF.pieces = v; });
+$('ffPieces').addEventListener('change', (e) => {
+  // typed: kept to a whole number from 2 to 1000
+  FF.pieces = Math.max(2, Math.min(1000, Math.round(+e.target.value) || FF.pieces));
+  e.target.value = FF.pieces;
+  updateNotes(); scheduleRun();
+});
 bindRange('ffFollow', (v) => `${v}%`, (v) => { FF.follow = v / 100; });
 bindRange('ffSmooth', (v) => v.toFixed(2), (v) => { FF.smooth = v; });
 bindRange('ffScale', (v) => `${v.toFixed(1)}×`, (v) => { FF.sourceScale = v; });   // × the result's area
