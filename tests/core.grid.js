@@ -48,4 +48,7 @@ export function run() {
   const order = centerOrder(gt);
   check('the middle-out order is a permutation', isPermutation(order, gt.n));
   check('it starts at the middle tile', order[0] === 7, `first ${order[0]}`);
+  const fromCorner = centerOrder(gt, 0, 0), fromFar = centerOrder(gt, 1, 1);
+  check('started from the top left, it begins there and ends at the far corner; from the bottom right, the reverse',
+    isPermutation(fromCorner, gt.n) && fromCorner[0] === 0 && fromCorner[gt.n - 1] === gt.n - 1 && fromFar[0] === gt.n - 1 && fromFar[gt.n - 1] === 0);
 }

@@ -141,4 +141,12 @@ export function run() {
   });
   const self = runPipeline(big, pic, { ...base, freeform: { ...base.freeform, sourceScale: 4, angleStep: 0 } });
   check('no turning (step 0): no piece turned', self.stats.turned === 0 && self.stats.angles === 1);
+
+  // started from the top left: piece 1 is the one nearest that corner, and it is placed first, so the layout changes
+  const corner = runPipeline(src, tgt, { ...base, greedyCenter: { x: 0, y: 0 } });
+  const cb = regionInfo(corner.labels, W, H, n), d2 = cb.map((b) => (b.sx / b.count) ** 2 + (b.sy / b.count) ** 2);
+  const nearest = d2.indexOf(Math.min(...d2));
+  const moved = corner.pieces.some((p, i) => p.c[0] !== out.pieces[i].c[0] || p.c[1] !== out.pieces[i].c[1]);
+  check('start from the top left: piece 1 is the one nearest the corner, every piece placed, and the layout differs from the middle',
+    nearest === 0 && corner.stats.placed === n && moved, `nearest piece ${nearest + 1}, ${corner.stats.placed}/${n} placed`);
 }

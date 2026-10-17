@@ -66,7 +66,8 @@ piece is the same size and any piece fits any slot.
 ## The solvers
 
 - **Greedy** is the reference's `pickFromMiddle`. Slots are taken in order of
-  distance from the center, and each gets the best unused piece. It needs no
+  distance from a start point (`settings.greedyCenter`, fractions of the
+  target, the center by default), and each gets the best unused piece. It needs no
   matrix. In same-image mode, if the only piece left is the slot's own, it is
   traded with the first slot filled.
 - **Optimal** is a dense n×n Float32 cost matrix plus the shortest-augmenting-
@@ -174,6 +175,9 @@ source is a slab they are cut from, with waste.
   Together with copying columns to a contiguous buffer in `fft2` (a 256×512
   transform: 16.5 → 5.0 ms), this took 60 pieces at 15° steps from 99 s to
   11 s, with the mean error unchanged (19.2 vs 19.3/255).
+- **Order.** Pieces are numbered, and placed, by their centroid's distance
+  from the start point (`settings.greedyCenter`, the middle by default). The
+  ones placed first get first pick of the source.
 - **Geometry.** A piece's center c is its centroid snapped to a pixel center;
   a placement maps target p to source `q = u + R(θ)(p − c)`. Unturned and
   quarter-turned pieces therefore copy source pixels exactly (tested), and
@@ -244,7 +248,8 @@ checks that no two quadtree cut rectangles overlap.
   recolored source in the compare space, and the piece labels. A placement
   (any position, any angle) is scored over the piece's own search pixels,
   reading the source bilinearly. At the automatic layout's own spots it
-  agrees with the search's score to 0.3%.
+  agrees with the search's score to 0.3% comparing in RGB and 1.3% in Lab
+  (turned pieces are sampled a little differently).
 - **Fine-tune** runs a coarse grid around the piece (±3 search pixels, ±4° in
   five steps), then a pattern search with halving steps from the best six,
   down to 0.05 search pixels and 0.05°. The best candidate that is free, and
@@ -356,7 +361,8 @@ through this model.
 
 ## Animate
 
-Pieces leave in the greedy order (destination nearest the middle first), each
+Pieces leave in the greedy order (destination nearest the start point first;
+the middle when the optimal solver chose them), each
 taking 40% of the timeline with an ease-in-out and a slight lift. The layers
 are drawn in order: waiting pieces, then landed pieces, then pieces in flight.
 That way a landed piece covers whatever has yet to leave its slot.

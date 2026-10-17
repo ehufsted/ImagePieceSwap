@@ -92,9 +92,13 @@ export function thumbnails(im, g, k) {
   return { kx, ky, d, data: out };
 }
 
-/** Slot indices nearest the middle first (ties by index): the greedy fill order of pickFromMiddle. */
-export function centerOrder(g) {
-  const mx = g.W / 2, my = g.H / 2;
+/**
+ * Slot indices nearest a starting point first (ties by index): the greedy fill
+ * order. The point is given as fractions of the picture, (0.5, 0.5) being the
+ * middle (photomosaicFn.m's pickFromMiddle).
+ */
+export function centerOrder(g, cx = 0.5, cy = 0.5) {
+  const mx = g.W * cx, my = g.H * cy;
   const r2 = new Float64Array(g.n);
   for (let i = 0; i < g.n; i++) {
     const o = tileOrigin(i, g);

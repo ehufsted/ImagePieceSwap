@@ -44,6 +44,10 @@ browsers block its ES modules. Any static server works.
     - *Search detail* trades speed for precision. The searches run on up to 4
       helper workers: 60 pieces at 15° steps take about 4 s (11 s on one
       thread, with an identical result).
+    - *Start from* (under Matching) sets where placing begins, the middle by
+      default. Pieces are numbered and placed outward from that point, so
+      the ones near it get first pick of the source. It is set the same way
+      as greedy's start point below.
     - *Min width* (mm) removes any part of a piece narrower than that (a neck,
       a sliver, a spike) by giving it to a neighbor, so every piece can be
       cut. Tiny nooks where pieces meet the image's edge can remain, and the
@@ -109,15 +113,20 @@ browsers block its ES modules. Any static server works.
 - **Matching.**
   - *Optimal* finds the arrangement with the least total difference. It is
     exact, but slow above about 2,000 pieces (about 9 s at 2,900).
-  - *Greedy* fills slots from the middle outward, each with the best piece
-    left. It is fast, but weaker toward the edges.
+  - *Greedy* fills slots outward from a starting point, each with the best
+    piece left. It is fast, but weaker far from where it starts, since the
+    best pieces go first. *Start from* sets the point (the middle by
+    default): type it as percentages, or *Pick on the target* and click the
+    Target or Result view. The animation flies the pieces in from
+    there.
   - *Compare detail* is how many samples across each piece are compared:
     1 compares mean colors only.
-  - Pieces are compared in RGB, Lab, or *lightness only* (Lab's L).
+  - Pieces are compared in Lab (the default), RGB, or *lightness only*
+    (Lab's L).
     Lightness ignores color entirely, so pieces are placed by tone alone;
     this helps most when the two images' colors have little in common.
   - *Rotation* lets each piece turn to fit its slot better: off, 180° only,
-    or 90° steps. A quarter turn would change a rectangle's shape, so
+    or 90° steps (the default). A quarter turn would change a rectangle's shape, so
     non-square pieces turn by half turns only (the app says so).
 - **Color match.** A copy of the source has its colors moved toward the
   target's. Pieces are then chosen by their pattern of light and dark rather
@@ -126,7 +135,7 @@ browsers block its ES modules. Any static server works.
   - Modes: mean and spread; histogram (the default, as in the reference);
     *covariance*, which also matches how the channels vary together (color
     casts carry over whole, not channel by channel); or an 8-color palette.
-    Each works in RGB or Lab.
+    Each works in Lab (the default) or RGB.
   - *Lightness only* matches just the tones (Lab L) and keeps each piece's
     own colors. Palette is unavailable with it.
   - *Strength* blends from no recolor (0%) to the full recolor (100%), a

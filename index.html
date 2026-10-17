@@ -56,6 +56,7 @@
     border-radius: 4px; padding: 3px 6px; font: inherit; width: 100%;
   }
   input[type=number] { width: 80px; }
+  #gcX, #gcY { width: 58px; }
   input[type=color] {
     width: 44px; height: 26px; padding: 0 2px; border: 1px solid var(--line);
     border-radius: 4px; background: #12131a; cursor: pointer;
@@ -339,6 +340,18 @@
             <button data-method="greedy" aria-pressed="false">Greedy</button>
           </div>
         </div>
+        <div class="group" id="greedyStart" hidden>
+          <div class="row">
+            <label for="gcX">Start from</label>
+            <input type="number" id="gcX" min="0" max="100" step="1" value="50" title="across, % of the width">
+            <input type="number" id="gcY" min="0" max="100" step="1" value="50" title="down, % of the height">
+            <span class="unit">%</span>
+          </div>
+          <div class="buttons">
+            <button class="mini" id="gcPick">Pick on the target</button>
+            <button class="mini" id="gcMiddle">Middle</button>
+          </div>
+        </div>
         <div class="row" id="kRow">
           <label for="k">Compare detail</label>
           <input type="range" id="k" min="1" max="8" step="1" value="4">
@@ -347,17 +360,17 @@
         <div class="row">
           <label for="compare">Compare in</label>
           <select id="compare">
-            <option value="rgb" selected>RGB</option>
-            <option value="lab">Lab (perceptual)</option>
+            <option value="rgb">RGB</option>
+            <option value="lab" selected>Lab (perceptual)</option>
             <option value="lum">Lightness only</option>
           </select>
         </div>
         <div class="row" id="rotationRow">
           <label for="rotation">Rotation</label>
           <select id="rotation">
-            <option value="none" selected>Off</option>
+            <option value="none">Off</option>
             <option value="180">180° only</option>
-            <option value="90">90° steps</option>
+            <option value="90" selected>90° steps</option>
           </select>
         </div>
         <p class="note" id="methodNote"></p>
@@ -383,8 +396,8 @@
           <div class="row" id="cmSpaceRow">
             <label for="cmSpace">Color space</label>
             <select id="cmSpace">
-              <option value="rgb" selected>RGB</option>
-              <option value="lab">Lab</option>
+              <option value="rgb">RGB</option>
+              <option value="lab" selected>Lab</option>
             </select>
           </div>
           <div class="row">

@@ -8,8 +8,9 @@
 //             more material than a wide one (7.6x the area for the Mona Lisa
 //             under Starry Night at "2x").
 //   segment   the target split into pieces (core/segment.js), made at least
-//             the minimum width everywhere, numbered from the middle out, which
-//             is also the order they are placed in
+//             the minimum width everywhere, numbered outward from the start
+//             point (the middle unless set), which is also the order they are
+//             placed in: the pieces near it get first pick of the source
 //   recolor   a copy of the source moved toward the target's colors, for the
 //             search only (as in grid mode)
 //   place     each piece in turn: the FFT search (core/slab.js; coarse to fine
@@ -189,11 +190,13 @@ export function* freeformSteps(srcRGBA, tgtRGBA, s, onProgress = () => {}) {
     full = mw.labels; n = mw.n; thinLeft = mw.remaining;
     if (thinLeft) notes.push(`${thinLeft} px of pieces stay narrower than the minimum width (small nooks where pieces meet the image's edge).`);
   }
-  // number from the middle out (also the placement order)
+  // number outward from the start point, the middle unless set (also the placement order:
+  // pieces near it get first pick of the source)
   const box0 = regionInfo(full, W, H, n);
+  const sc = s.greedyCenter || { x: 0.5, y: 0.5 }, mx = W * sc.x, my = H * sc.y;
   const order = box0.map((_, i) => i).sort((a, b) =>
-    ((box0[a].sx / box0[a].count - W / 2) ** 2 + (box0[a].sy / box0[a].count - H / 2) ** 2) -
-    ((box0[b].sx / box0[b].count - W / 2) ** 2 + (box0[b].sy / box0[b].count - H / 2) ** 2) || a - b);
+    ((box0[a].sx / box0[a].count - mx) ** 2 + (box0[a].sy / box0[a].count - my) ** 2) -
+    ((box0[b].sx / box0[b].count - mx) ** 2 + (box0[b].sy / box0[b].count - my) ** 2) || a - b);
   const rank = new Int32Array(n);
   order.forEach((L, k) => { rank[L] = k; });
   full = full.map((L) => rank[L]);

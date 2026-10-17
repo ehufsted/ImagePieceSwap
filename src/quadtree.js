@@ -140,7 +140,8 @@ export function matchQuadtree(srcMatch, tgt, rects, W, H, s, { onProgress = () =
     const { turns } = allowedTurns(s.rotation, size, size);
     const As = turns.map((q) => ({ q, data: keepL(turnThumbs(A, R.length, k, k, q)) }));
     const Bk = keepL(B), d = lum ? k * k : k * k * 3;
-    const r2 = (r) => (r.x + r.s / 2 - W / 2) ** 2 + (r.y + r.s / 2 - H / 2) ** 2;
+    const c = s.greedyCenter || { x: 0.5, y: 0.5 };   // greedy fills from here outward
+    const r2 = (r) => (r.x + r.s / 2 - W * c.x) ** 2 + (r.y + r.s / 2 - H * c.y) ** 2;
     const order = Int32Array.from(R.map((_, i) => i)).sort((a, b) => r2(R[a]) - r2(R[b]) || a - b);
     const opts = { forbidSame: !!s.sameImage, onProgress: (done, n) => onProgress(`placing ${size} px pieces ${done}/${n}`) };
     const { slotPiece, slotCost, slotRot } = s.method === 'greedy'

@@ -200,9 +200,44 @@ for (const b of $('methodSeg').querySelectorAll('button')) {
   b.addEventListener('click', () => {
     S.method = b.dataset.method;
     for (const o of $('methodSeg').querySelectorAll('button')) o.setAttribute('aria-pressed', String(o === b));
+    showGreedyStart();
     updateNotes(); scheduleRun(0);
   });
 }
+
+// ---------- greedy's starting point ----------
+
+let pickingCenter = false;
+// greedy in the grid modes, and always in freeform (it places pieces outward from the point too)
+const greedyShown = () => (S.method === 'greedy' && (S.layout === 'grid' || S.layout === 'quadtree')) || S.layout === 'freeform';
+function showGreedyStart() {
+  $('greedyStart').hidden = !greedyShown();
+  if (!greedyShown()) pickCenter(false);
+}
+function setCenter(x, y) {
+  S.greedyCenter = { x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) };
+  $('gcX').value = Math.round(100 * S.greedyCenter.x); $('gcY').value = Math.round(100 * S.greedyCenter.y);
+  render(); scheduleRun(0);
+}
+function pickCenter(on) {
+  pickingCenter = on;
+  $('gcPick').textContent = on ? 'Click the target or result…' : 'Pick on the target';
+  $('view').style.cursor = on ? 'crosshair' : '';
+  if (on && state.view !== 'target' && state.view !== 'result') setView('target');
+}
+for (const id of ['gcX', 'gcY']) {
+  $(id).addEventListener('change', () => setCenter((+$('gcX').value || 0) / 100, (+$('gcY').value || 0) / 100));
+}
+$('gcPick').addEventListener('click', () => pickCenter(!pickingCenter));
+$('gcMiddle').addEventListener('click', () => { pickCenter(false); setCenter(0.5, 0.5); });
+$('view').addEventListener('pointerdown', (e) => {
+  if (!pickingCenter || !state.out || !greedyShown() || (state.view !== 'target' && state.view !== 'result')) return;
+  const r = $('view').getBoundingClientRect(), s = state.layout.scale, g = state.out.grid;
+  const x = (e.clientX - r.left) / s, y = (e.clientY - r.top) / s;
+  if (x < 0 || y < 0 || x > g.W || y > g.H) return;
+  pickCenter(false);
+  setCenter(x / g.W, y / g.H);
+});
 
 const isFree = () => S.layout === 'freeform';
 const isQuad = () => S.layout === 'quadtree';
@@ -252,6 +287,7 @@ function applyLayout() {
   $('gridGroup').hidden = S.layout !== 'grid' && !isTwo(); $('quadGroup').hidden = !isQuad(); $('freeGroup').hidden = !free;
   $('twoGroup').hidden = !isTwo();
   $('methodRow').hidden = free || isTwo();            // a two-sided pairing is always solved exactly
+  showGreedyStart();
   // views: A, B, A', B' in two-sided mode
   const lbl = isTwo() ? { source: 'A', target: 'B', result: 'A′' } : { source: 'Source', target: 'Target', result: 'Result' };
   for (const [v, t] of Object.entries(lbl)) document.querySelector(`#viewSeg [data-view=${v}]`).textContent = t;

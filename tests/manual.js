@@ -9,16 +9,23 @@ export function run() {
     'find the right piece on either sheet.');
 
   const src = pictureRGBA(240, 180, 0.3), tgt = pictureRGBA(160, 100);
-  const out = runPipeline(src, tgt, { layout: 'freeform', outWidth: 240, printMm: 240, kerf: 2, colorMatch: { mode: 'off' },
-    freeform: { pieces: 14, searchWidth: 60, sourceScale: 6, angleStep: 30 } });
+  const fixture = { layout: 'freeform', outWidth: 240, printMm: 240, kerf: 2, colorMatch: { mode: 'off' },
+    freeform: { pieces: 14, searchWidth: 60, sourceScale: 6, angleStep: 30 } };
+  const out = runPipeline(src, tgt, { ...fixture, compare: 'rgb' });
   const ctx = out.manual;
   // the automatic score is at integer search positions; the editor's reads the same samples
-  let worst = 0;
-  for (const p of out.pieces) {
-    if (!p.placed) continue;
-    worst = Math.max(worst, Math.abs(placementCost(ctx, p, p.u[0], p.u[1], p.theta) - p.cost) / Math.max(1e-9, p.cost));
-  }
-  check('a placement scores what the automatic search scored (within 1%)', worst < 0.01, `worst ${num(100 * worst, 3)}%`);
+  // (turned pieces are sampled a little differently, so the two agree closely rather than exactly)
+  const worstOf = (o) => {
+    let w = 0;
+    for (const p of o.pieces) {
+      if (p.placed) w = Math.max(w, Math.abs(placementCost(o.manual, p, p.u[0], p.u[1], p.theta) - p.cost) / Math.max(1e-9, p.cost));
+    }
+    return w;
+  };
+  const worst = worstOf(out);
+  check('a placement scores what the automatic search scored (within 1%, RGB)', worst < 0.01, `worst ${num(100 * worst, 3)}%`);
+  const worstLab = worstOf(runPipeline(src, tgt, { ...fixture, compare: 'lab' }));
+  check('... and comparing in Lab (within 2%)', worstLab < 0.02, `worst ${num(100 * worstLab, 3)}%`);
 
   const R = new Uint8ClampedArray(out.images.result.data);
   for (const p of out.pieces) renderPiece(out, R, out.images.source.data, p);

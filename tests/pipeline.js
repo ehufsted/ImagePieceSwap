@@ -52,7 +52,7 @@ export function run() {
     'turned for a landscape target; same-image mode moves every piece; optimal never costs more than greedy.');
 
   const land = pictureRGBA(160, 100), port = pictureRGBA(90, 140, 0.5);
-  const base = { cols: 16, outWidth: 320, k: 3 };
+  const base = { cols: 16, outWidth: 320, k: 3, rotation: 'none' };   // unturned unless a check asks
 
   const a = runPipeline(port, land, base), b = runPipeline(port, land, base);
   check('two runs are identical', a.slotPiece.every((v, i) => v === b.slotPiece[i]) &&
@@ -124,6 +124,18 @@ export function run() {
     check(`color match ${JSON.stringify(cm)}: recolored copy differs, result is the original pixels`,
       r.images.recolored && r.images.recolored.data.some((v, i) => v !== r.images.source.data[i]) && isTilePermutation(r, r.grid));
   }
+
+  // greedy's starting point: it changes greedy's choices, and nothing about optimal
+  const gA = runPipeline(src, land, { ...base, method: 'greedy', greedyCenter: { x: 0.5, y: 0.5 } });
+  const gB = runPipeline(src, land, { ...base, method: 'greedy', greedyCenter: { x: 0, y: 0 } });
+  const oA = runPipeline(src, land, { ...base, method: 'optimal', greedyCenter: { x: 0.5, y: 0.5 } });
+  const oB = runPipeline(src, land, { ...base, method: 'optimal', greedyCenter: { x: 0, y: 0 } });
+  // the slot greedy fills first gets the best piece for it: started at the top-left corner, that is slot 0
+  const firstPick = (o) => { const p = o.pieces.find((q) => q.dst.x === 0 && q.dst.y === 0); return p.cost; };
+  check('greedy from the top-left corner chooses differently from greedy from the middle; optimal ignores the point',
+    gA.slotPiece.some((v, i) => v !== gB.slotPiece[i]) && oA.slotPiece.every((v, i) => v === oB.slotPiece[i]));
+  check('started at the top-left corner, that slot gets a better (or equal) piece than when greedy starts in the middle',
+    firstPick(gB) <= firstPick(gA) + 1e-9, `corner slot error ${num(Math.sqrt(firstPick(gB)), 3)} vs ${num(Math.sqrt(firstPick(gA)), 3)}`);
 
   const big = runPipeline(pictureRGBA(400, 300), pictureRGBA(400, 300, 0.4), { cols: 40, outWidth: 800, k: 4 });
   measure(`${big.grid.n} pieces, optimal, 4x4 compare`, Object.entries(big.timing).map(([k, v]) => `${k} ${num(v / 1000, 2)} s`).join(', '));

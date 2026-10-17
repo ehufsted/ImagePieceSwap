@@ -41,12 +41,13 @@ export const DEFAULTS = {
   autoRotate: true,
   crop: { cx: 0.5, cy: 0.5, zoom: 1 },
   method: 'optimal',     // 'greedy' | 'optimal'
+  greedyCenter: { x: 0.5, y: 0.5 },   // where greedy starts filling, as fractions of the target
   k: 4,                  // thumbnail size compared, across
-  compare: 'rgb',        // 'rgb' | 'lab' | 'lum' (L alone)
-  // photomosaicFn's default paletteSwapParams = {2, 'rgb'}; mode 'off' | 'meanstd' | 'hist' | 'mkl' | 'palette'
-  colorMatch: { mode: 'hist', space: 'rgb', lightnessOnly: false, strength: 1 },
+  compare: 'lab',        // 'rgb' | 'lab' | 'lum' (L alone)
+  // photomosaicFn's default paletteSwapParams = {2, 'rgb'}, but Lab here; mode 'off' | 'meanstd' | 'hist' | 'mkl' | 'palette'
+  colorMatch: { mode: 'hist', space: 'lab', lightnessOnly: false, strength: 1 },
   tabs: { style: 'off', size: 1 },  // jigsaw tabs on grid and two-sided pieces: 'off' | 'classic' | 'twin'
-  rotation: 'none',      // 'none' | '180' | '90' (quarter turns: square pieces only)
+  rotation: '90',        // 'none' | '180' | '90' (quarter turns: square pieces only)
   sameImage: false,
 };
 
@@ -70,7 +71,8 @@ export function withDefaults(settings = {}) {
     freeform: { ...DEFAULTS.freeform, ...(settings.freeform || {}) },
     quad: { ...DEFAULTS.quad, ...(settings.quad || {}) },
     twoSided: { ...DEFAULTS.twoSided, ...(settings.twoSided || {}) },
-    tabs: { ...DEFAULTS.tabs, ...(settings.tabs || {}) } };
+    tabs: { ...DEFAULTS.tabs, ...(settings.tabs || {}) },
+    greedyCenter: { ...DEFAULTS.greedyCenter, ...(settings.greedyCenter || {}) } };
 }
 
 /**
@@ -150,7 +152,7 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
   // tabbed pieces only go where their shape fits (a border piece needs a slot with the same flat sides)
   const opts = { forbidSame: same, onProgress: progress, allowed: tabbed ? (i, j, q) => fits(i, j, q, g) : null };
   const { slotPiece, slotCost, slotRot } = s.method === 'greedy'
-    ? solveGreedy(As, Bk, g.n, d, centerOrder(g), opts)
+    ? solveGreedy(As, Bk, g.n, d, centerOrder(g, s.greedyCenter.x, s.greedyCenter.y), opts)
     : solveOptimal(As, Bk, g.n, d, opts);
   lap('assign');
 

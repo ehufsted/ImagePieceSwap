@@ -33,7 +33,9 @@ function drawPiece(ctx, srcCanvas, p, x, y, s, a, sprite = null) {
 /** Per piece, when it leaves (0..1-MOVE). Computed once per result. */
 export function schedule(out) {
   const g = out.grid;
-  const mx = g.W / 2, my = g.H / 2;
+  // from greedy's starting point when greedy chose the pieces (so they arrive in the order chosen), else the middle
+  const s = out.settings || {}, c = s.method === 'greedy' && s.greedyCenter ? s.greedyCenter : { x: 0.5, y: 0.5 };
+  const mx = g.W * c.x, my = g.H * c.y;
   const r2 = out.pieces.map((p) => (p.dst.x + p.w / 2 - mx) ** 2 + (p.dst.y + p.h / 2 - my) ** 2);
   const order = out.pieces.map((_, i) => i).sort((a, b) => r2[a] - r2[b] || a - b);
   const start = new Float64Array(out.pieces.length);
