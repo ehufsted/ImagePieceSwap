@@ -35,7 +35,7 @@
 // pool splits the angles, and merging its lists gives exactly the one list.
 
 import { fromRGBA, toRGBA, resize, makeRaster } from './core/raster.js';
-import { rgbToLab, toSpace, UNIT_LAB_DE } from './core/color.js';
+import { rgbToLab, toSpace, UNIT_LAB_DE, errorUnit } from './core/color.js';
 import { recolor } from './core/paletteSwap.js';
 import { segment, upsampleLabels, enforceMinWidth } from './core/segment.js';
 import { angles, regionInfo, buildKernel, Placer, blur2, SlabSearch } from './core/slab.js';
@@ -429,7 +429,7 @@ export function* freeformSteps(srcRGBA, tgtRGBA, s, onProgress = () => {}) {
     owner,
     stats: {
       meanError: pieces.reduce((a, p) => a + p.error, 0) / Math.max(1, placedN),
-      errorUnit: { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
+      errorUnit: errorUnit(s.compare),
       placed: placedN,
       turned: pieces.filter((p) => p.placed && p.turnDeg !== 0).length,
       sourceUsed: usedPx / (SW * SH),
@@ -439,7 +439,6 @@ export function* freeformSteps(srcRGBA, tgtRGBA, s, onProgress = () => {}) {
       angles: angs.length,
       candidatesTried: tried,
       refine: refineStats,
-      sourcePrintMm: (printMm * SW) / W,
     },
     images: {
       source: toRGBA(srcOut),

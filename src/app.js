@@ -1,4 +1,4 @@
-// UI. The only DOM user. All compute is in the worker (src/worker.js ->
+// UI. With src/app/, the only DOM user. All compute is in the worker (src/worker.js ->
 // src/pipeline.js); this file loads images, gathers settings, draws views and
 // writes the downloads.
 
@@ -8,7 +8,7 @@ import { buildCutSheet, buildBackSheet } from './core/cutsheet.js';
 import { cutSheetDXF } from './core/dxf.js';
 import { freeformSizes } from './freeform.js';
 import * as FV from './app/freeview.js';
-import { placementCost, fineTune, Occupancy, renderPiece, errorOf, pieceAtSource, pieceAtTarget } from './manual.js';
+import { installEditing, editOverlay, startEditing } from './app/edit.js';
 import { generateSample } from './app/samples.js';
 import { schedule as animSchedule, drawFrame, twoSidedSchedule, backSprites, drawTwoSidedFrame } from './app/animate.js';
 import { allowedTurns } from './core/turn.js';
@@ -36,7 +36,7 @@ const state = {
   anim: { t: 0, playing: false, start: null, raf: 0, last: 0 },
   turned: null,                            // {key, canvas}: the source turned for the Source view
   sprites: null,                           // freeform: one canvas per piece, for the animation
-  edit: { sel: -1, occ: null, img: null, drag: null, edited: false, tuning: false },   // freeform, by hand
+  edit: { sel: -1, occ: null, img: null, drag: null, edited: false, rev: 0, okRev: -1, hold: false, tuning: false },   // freeform, by hand
   layout: null,                            // last drawn view geometry, for pointer mapping
 };
 window.cc = state; // for poking at from the console / a test driver
@@ -242,6 +242,8 @@ $('view').addEventListener('pointerdown', (e) => {
 const isFree = () => S.layout === 'freeform';
 const isQuad = () => S.layout === 'quadtree';
 const isTwo = () => S.layout === 'twosided';
+// same-image mode applies to grid and quadtree only; the box keeps its state while hidden
+const sameOn = () => S.sameImage && !isFree() && !isTwo();
 $('tabStyle').addEventListener('change', (e) => {
   S.tabs.style = e.target.value;
   $('tabSizeRow').hidden = $('tabNote').hidden = S.tabs.style === 'off';
@@ -296,10 +298,9 @@ function applyLayout() {
   $('exportBpPng').hidden = !isTwo(); $('exportBackSvg').hidden = !isTwo();
   $('cropSection').hidden = free;
   for (const id of ['methodRow', 'kRow', 'rotationRow', 'methodNote', 'rotationNote']) $(id).hidden = free;
-  const noSame = free || isTwo();
-  $('sameImageRow').hidden = noSame;
-  $('slotTarget').classList.toggle('off', S.sameImage && !noSame);
-  $('swap').disabled = S.sameImage && !noSame;
+  $('sameImageRow').hidden = free || isTwo();
+  $('slotTarget').classList.toggle('off', sameOn());
+  $('swap').disabled = sameOn();
   $('showGridLabel').textContent = free ? 'Outlines' : 'Grid';
   $('statMovedLabel').textContent = free ? 'source used' : 'moved';
   $('view').classList.toggle('drag', state.view === 'source' && !free);
@@ -307,6 +308,7 @@ function applyLayout() {
 }
 for (const b of $('layoutSeg').querySelectorAll('button')) {
   b.addEventListener('click', () => {
+    if (b.dataset.layout === S.layout || !letEditsGo()) return;
     S.layout = b.dataset.layout;
     state.out = null; state.canvases = null; state.sprites = null;
     applyLayout(); updateNotes(); render(); scheduleRun(0);
@@ -322,10 +324,10 @@ function resetCrop(run = true) {
 
 /** The grid and fit the next run will use, from the images loaded now. */
 function plan() {
-  const { source, target } = state.images;
-  if (isFree() || !source || (!target && !S.sameImage)) return null;
-  const t = S.sameImage ? source.canvas : target.canvas;
-  return planFit(source.canvas.width, source.canvas.height, t.width, t.height, S);
+  const { source, target } = state.images, same = sameOn();
+  if (isFree() || !source || (!target && !same)) return null;
+  const t = same ? source.canvas : target.canvas;
+  return planFit(source.canvas.width, source.canvas.height, t.width, t.height, { ...S, sameImage: same });
 }
 
 function updateNotes() {
@@ -382,21 +384,47 @@ function makeWorker() {
     const m = ev.data;
     if (m.jobId !== jobId) return;
     if (m.type === 'progress') setStatus(`working: ${m.stage}…`);
-    else if (m.type === 'error') { busy = false; setStatus(`error: ${m.message}`, 'bad'); console.error(m.stack); }
-    else if (m.type === 'done') { busy = false; onDone(m); }
+    else if (m.type === 'error') {
+      busy = false; state.edit.okRev = -1;   // no new layout came: the edits are at stake again
+      setStatus(`error: ${m.message}`, 'bad'); console.error(m.stack);
+    } else if (m.type === 'done') { busy = false; onDone(m); }
   };
-  w.onerror = (e) => { busy = false; setStatus(`worker error: ${e.message}`, 'bad'); };
+  w.onerror = (e) => { busy = false; state.edit.okRev = -1; setStatus(`worker error: ${e.message}`, 'bad'); };
   return w;
 }
 
+// freeform edited by hand: a new automatic layout would replace the edits, so ask first;
+// declined, the edits stand and further runs wait for Apply settings. Agreeing marks the
+// edits made so far (rev) as replaceable; they stay on screen, and edited, until the new
+// layout arrives, and any made after that are asked about again when it does.
+const editsAtRisk = () => !!(state.out && state.out.mode === 'freeform' && state.edit.edited && state.edit.rev !== state.edit.okRev);
+function holdEdits(on) {
+  state.edit.hold = on;
+  $('ffHold').hidden = !on;
+}
+/** True when there are no hand edits to lose, or the user lets them go. */
+function letEditsGo() {
+  if (!editsAtRisk()) return true;
+  if (!confirm('Replace your hand edits with a new automatic layout?')) return false;
+  state.edit.okRev = state.edit.rev; holdEdits(false);
+  return true;
+}
+$('ffApply').addEventListener('click', () => { state.edit.okRev = state.edit.rev; holdEdits(false); scheduleRun(0); });
+
 function scheduleRun(delay = 200) {
+  if (editsAtRisk() && (state.edit.hold || !letEditsGo())) {
+    clearTimeout(timer);
+    holdEdits(true);
+    setStatus('settings changed: hand edits kept');
+    return;
+  }
   clearTimeout(timer);
   timer = setTimeout(run, delay);
 }
 
 function run() {
   const { source, target } = state.images;
-  const same = S.sameImage && !isFree() && !isTwo();
+  const same = sameOn();
   if (!source || (!target && !same)) return;
   // a long optimal run cannot be interrupted from inside: replace the worker
   if (busy && worker) { worker.terminate(); worker = null; }
@@ -418,7 +446,14 @@ function toCanvas(rgba) {
 
 function onDone(out) {
   if (out.mode !== S.layout) return;   // finished just after the layout was switched
+  // pieces edited while this ran: they are not given up without asking
+  if (editsAtRisk() && !letEditsGo()) {
+    holdEdits(true);
+    setStatus('new layout set aside: hand edits kept');
+    return;
+  }
   state.out = out;
+  state.edit.edited = false; state.edit.okRev = -1; holdEdits(false);   // a new layout: nothing edited yet
   state.canvases = {
     source: toCanvas(out.images.source),
     target: toCanvas(out.images.target),
@@ -600,24 +635,20 @@ function drawNumbers(ctx, g, pieces, where, ox = 0, oy = 0, sx = 1, sy = 1) {
   const s = state.layout.scale;
   const tile = Math.min(g.tw * sx, g.th * sy) * s;
   if (tile < 12) return;
+  for (const p of pieces) drawLabel(ctx, p, where, ox + (p[where].x + g.tw / 2) * sx, oy + (p[where].y + g.th / 2) * sy, (0.32 * tile) / s);
+}
+
+/** One piece's number, f high, centered at (x, y) and underlined; at 'dst' turned with the piece. */
+function drawLabel(ctx, p, where, x, y, f) {
   ctx.save();
-  ctx.font = `600 ${(0.32 * tile) / s}px system-ui, sans-serif`;
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.lineWidth = (0.08 * tile) / s; ctx.strokeStyle = '#fff'; ctx.fillStyle = '#000';
-  ctx.lineJoin = 'round';
-  const f = (0.32 * tile) / s;
-  for (const p of pieces) {
-    const o = p[where];
-    ctx.save();
-    ctx.translate(ox + (o.x + g.tw / 2) * sx, oy + (o.y + g.th / 2) * sy);
-    if (where === 'dst' && p.rot && state.out.mode !== 'twosided') ctx.rotate((-Math.PI / 2) * p.rot);
-    const half = 0.3 * f * String(p.label).length;
-    ctx.strokeText(p.label, 0, 0);
-    ctx.strokeRect(-half, 0.6 * f, 2 * half, 0.1 * f);
-    ctx.fillText(p.label, 0, 0);
-    ctx.fillRect(-half, 0.6 * f, 2 * half, 0.1 * f);
-    ctx.restore();
-  }
+  ctx.font = `600 ${f}px system-ui, sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
+  ctx.lineWidth = 0.25 * f; ctx.strokeStyle = '#fff'; ctx.fillStyle = '#000';
+  ctx.translate(x, y);
+  if (where === 'dst' && p.rot && state.out.mode !== 'twosided') ctx.rotate((-Math.PI / 2) * p.rot);
+  const half = 0.3 * f * String(p.label).length;
+  ctx.strokeText(p.label, 0, 0); ctx.strokeRect(-half, 0.6 * f, 2 * half, 0.1 * f);
+  ctx.fillText(p.label, 0, 0); ctx.fillRect(-half, 0.6 * f, 2 * half, 0.1 * f);
   ctx.restore();
 }
 
@@ -635,24 +666,10 @@ function drawSquares(ctx, pieces, where, ox = 0, oy = 0, sx = 1, sy = 1) {
 /** Quadtree: numbers sized to each piece (skipped where too small to read), turned with it at 'dst'. */
 function drawSquareNumbers(ctx, pieces, where, ox = 0, oy = 0, sx = 1, sy = 1) {
   const s = state.layout.scale;
-  ctx.save();
-  ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round';
-  ctx.strokeStyle = '#fff'; ctx.fillStyle = '#000';
   for (const p of pieces) {
     const tile = p.w * sx * s;
-    if (tile < 12) continue;
-    const f = (0.32 * tile) / s;
-    ctx.font = `600 ${f}px system-ui, sans-serif`;
-    ctx.lineWidth = 0.25 * f;
-    ctx.save();
-    ctx.translate(ox + (p[where].x + p.w / 2) * sx, oy + (p[where].y + p.h / 2) * sy);
-    if (where === 'dst' && p.rot && state.out.mode !== 'twosided') ctx.rotate((-Math.PI / 2) * p.rot);
-    const half = 0.3 * f * String(p.label).length;
-    ctx.strokeText(p.label, 0, 0); ctx.strokeRect(-half, 0.6 * f, 2 * half, 0.1 * f);
-    ctx.fillText(p.label, 0, 0); ctx.fillRect(-half, 0.6 * f, 2 * half, 0.1 * f);
-    ctx.restore();
+    if (tile >= 12) drawLabel(ctx, p, where, ox + (p[where].x + p.w / 2) * sx, oy + (p[where].y + p.h / 2) * sy, (0.32 * tile) / s);
   }
-  ctx.restore();
 }
 
 /** Grid lines or quadtree squares, and numbers, as the result in hand needs. */
@@ -807,229 +824,9 @@ function renderFree() {
   if (showNum) FV.drawNumbers(ctx, out, 'dst', state.layout.scale);
 }
 
-// ---------- freeform, by hand ----------
+// ---------- freeform, by hand (src/app/edit.js) ----------
 
-const editing = () => isFree() && $('ffManual').checked && state.out && state.out.mode === 'freeform';
-
-/** Clashing pieces in red, the selected one in yellow (on the source, or in place). */
-function editOverlay(ctx, out, where) {
-  if (!editing()) return;
-  const E = state.edit, sc = state.layout.scale;
-  const pick = (ids) => out.pieces.filter((p) => ids.includes(p.id) && (where === 'dst' || p.placed));
-  const map = where === 'src' ? FV.toSource : null;
-  const key = where === 'src' ? 'cut' : 'outline';
-  if (E.occ) {
-    const bad = E.occ.clashes();
-    if (bad.length) FV.drawOutlines(ctx, pick(bad), key, sc / 1.6, map, '#ff4040');
-  }
-  if (E.sel >= 0) FV.drawOutlines(ctx, pick([E.sel]), key, sc / 2.2, map, '#ffd84a');
-}
-
-/** Ready to edit the result in hand: the used-source map and the result's pixels. */
-function startEditing() {
-  const out = state.out, E = state.edit;
-  E.occ = new Occupancy(out);
-  E.img = state.canvases.result.getContext('2d').getImageData(0, 0, out.grid.W, out.grid.H);
-  E.sel = -1; E.edited = false;
-  editStats();
-}
-
-/** A piece moved (or was placed or removed): redraw it, re-score it, recount. */
-function pieceChanged(id) {
-  const out = state.out, E = state.edit, p = out.pieces[id];
-  renderPiece(out, E.img.data, out.images.source.data, p);
-  const [x0, y0, x1, y1] = p.bbox;
-  state.canvases.result.getContext('2d').putImageData(E.img, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
-  // one full turn at most, [0, 2 pi), as the automatic layout gives (the animation turns back the short way from it)
-  p.theta = ((p.theta % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
-  E.occ.set(id);
-  if (p.placed) {
-    p.cost = placementCost(out.manual, p, p.u[0], p.u[1], p.theta);
-    p.error = Number.isFinite(p.cost) ? errorOf(out.manual, p.cost) : NaN;   // off the source: no score (and it clashes)
-    p.turnDeg = Math.round((((p.theta * 180) / Math.PI) % 360 + 360) % 360 * 1000) / 1000;
-  }
-  E.edited = true;
-  editStats();
-}
-
-function editStats() {
-  const out = state.out, E = state.edit, n = out.grid.n;
-  const placed = out.pieces.filter((p) => p.placed);
-  const clashes = E.occ ? E.occ.clashes().length : 0;
-  $('statPieces').textContent = `${placed.length} / ${n} pieces placed` + (clashes ? ` · ${clashes} clashing` : '');
-  $('statPieces').className = placed.length < n || clashes ? 'warn' : '';
-  const scored = placed.filter((p) => Number.isFinite(p.error));
-  $('statErr').textContent = `${(scored.reduce((a, p) => a + p.error, 0) / Math.max(1, scored.length)).toFixed(1)} ${out.stats.errorUnit}`;
-  $('statTurned').textContent = `${placed.filter((p) => Math.abs(p.turnDeg) > 1e-6 && Math.abs(p.turnDeg - 360) > 1e-6).length} / ${n}`;
-  $('ffTuneOne').disabled = !(E.sel >= 0 && out.pieces[E.sel].placed);
-  out.stats.placed = placed.length;
-}
-
-function select(id) {
-  state.edit.sel = id;
-  editStats();
-  render();
-}
-
-/** Client coordinates -> drawing coordinates of the view canvas (source or output pixels). */
-function toView(e) {
-  const r = $('view').getBoundingClientRect(), s = state.layout.scale;
-  return [(e.clientX - r.left) / s, (e.clientY - r.top) / s];
-}
-
-/**
- * Where a pointer is, for editing: {panel: 'source' | 'target' | 'result', x, y}
- * in that panel's own pixels (source pixels, or output pixels), or null. In the
- * side-by-side view the panel comes from where it was drawn; the single views
- * (Source, Target, Result) do not edit.
- */
-function editPoint(e) {
-  const [x, y] = toView(e), v = state.view;
-  if (v === 'compare') {
-    for (const [panel, [px, py, w, h]] of Object.entries(state.layout.panels || {})) {
-      if (x >= px && y >= py && x < px + w && y < py + h) return { panel, x: x - px, y: y - py };
-    }
-    return null;
-  }
-  // the single views are for looking only: pieces are edited in Side by side, with everything in view
-  return null;
-}
-
-$('ffManual').addEventListener('change', (e) => {
-  $('ffManualGroup').hidden = !e.target.checked;
-  // editing needs the source and the target side by side
-  if (e.target.checked && state.out && state.out.mode === 'freeform') { startEditing(); if (state.view !== 'compare') setView('compare'); }
-  render();
-});
-
-$('view').addEventListener('pointerdown', (e) => {
-  if (!editing()) return;
-  const out = state.out, E = state.edit, at = editPoint(e);
-  if (!at) return;
-  const { x, y } = at;
-  if (at.panel === 'source') {
-    const id = pieceAtSource(out, x, y);
-    if (id >= 0) {
-      select(id);
-      // drags are measured in the view's own pixels, which are source pixels in every view that shows the source
-      const [vx, vy] = toView(e);
-      E.drag = { id, x: vx, y: vy, u: [...out.pieces[id].u] };
-      try { $('view').setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
-    } else if (E.sel >= 0 && !out.pieces[E.sel].placed) {
-      const p = out.pieces[E.sel];
-      p.placed = true; p.u = [x, y]; p.theta = 0;
-      pieceChanged(p.id);
-      render();
-    }
-  } else {
-    const id = pieceAtTarget(out, x, y);
-    if (id >= 0) select(id);
-  }
-});
-let dragFrame = 0;
-$('view').addEventListener('pointermove', (e) => {
-  const E = state.edit;
-  if (!editing() || !E.drag) return;
-  const [x, y] = toView(e), p = state.out.pieces[E.drag.id];
-  p.u = [E.drag.u[0] + x - E.drag.x, E.drag.u[1] + y - E.drag.y];
-  if (!dragFrame) dragFrame = requestAnimationFrame(() => { dragFrame = 0; pieceChanged(p.id); render(); });
-});
-const endEditDrag = () => { state.edit.drag = null; };
-$('view').addEventListener('pointerup', endEditDrag);
-$('view').addEventListener('pointercancel', endEditDrag);
-$('view').addEventListener('wheel', (e) => {
-  if (!editing()) return;
-  const at = editPoint(e);
-  if (!at || at.panel !== 'source') return;
-  const out = state.out, { x, y } = at;
-  const id = pieceAtSource(out, x, y);
-  const target = id >= 0 ? id : state.edit.sel;
-  if (target < 0 || !out.pieces[target].placed) return;
-  e.preventDefault();
-  if (id >= 0) state.edit.sel = id;
-  const p = out.pieces[target];
-  p.theta += (Math.sign(e.deltaY) * (e.shiftKey ? 0.4 : 2) * Math.PI) / 180;   // 2 degrees a notch, 0.4 with Shift
-  pieceChanged(p.id);
-  render();
-}, { passive: false });
-window.addEventListener('keydown', (e) => {
-  // edits only where they can be seen: Side by side
-  if (!editing() || state.view !== 'compare' || state.edit.sel < 0 || /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) return;
-  const p = state.out.pieces[state.edit.sel], step = e.shiftKey ? 5 : 1;
-  const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
-  // the bracket keys by position (e.code): with Shift held, e.key is '{' or '}'
-  const turn = { BracketLeft: -1, BracketRight: 1 }[e.code];
-  if (p.placed && moves[e.key]) { p.u = [p.u[0] + moves[e.key][0], p.u[1] + moves[e.key][1]]; }
-  else if (p.placed && turn) p.theta += (turn * (e.shiftKey ? 0.2 : 1) * Math.PI) / 180;
-  else if (e.key === 'Delete' || e.key === 'Backspace') p.placed = false;
-  else return;
-  e.preventDefault();
-  pieceChanged(p.id);
-  render();
-});
-
-function tune(id) {
-  const out = state.out, p = out.pieces[id], E = state.edit;
-  if (!p.placed) return null;
-  const free = (x, y, t) => E.occ.isFree(id, x, y, t);
-  let r = fineTune(out.manual, p, free);
-  // a piece that clashes where it is must move: look further out for a free spot, whatever it costs
-  if (!r.moved && E.occ.clashes().includes(id)) {
-    const before = r.before;
-    for (const radius of [6, 12, 24]) {
-      r = fineTune(out.manual, p, free, { radius, anyCost: true });
-      if (r.moved) break;
-    }
-    r.cleared = r.moved;
-    if (r.cleared) {
-      // clear now: polish the new spot as any other
-      p.u = [r.ux, r.uy]; p.theta = r.theta; pieceChanged(id);
-      const polish = fineTune(out.manual, p, free);
-      if (polish.moved) { p.u = [polish.ux, polish.uy]; p.theta = polish.theta; pieceChanged(id); }
-      return { ...polish, before, cleared: true, moved: true };
-    }
-  }
-  if (r.moved) { p.u = [r.ux, r.uy]; p.theta = r.theta; pieceChanged(id); }
-  return r;
-}
-$('ffTuneOne').addEventListener('click', () => {
-  if (!editing() || state.edit.sel < 0) return;
-  const r = tune(state.edit.sel);
-  render();
-  const e = (c) => (Number.isFinite(c) ? errorOf(state.out.manual, c).toFixed(1) : '—');
-  if (r) {
-    setStatus(r.cleared ? `moved clear of the other pieces: difference ${e(r.before)} → ${e(r.cost)}`
-      : r.moved ? `fine-tuned: difference ${e(r.before)} → ${e(r.cost)}`
-        : state.edit.occ.clashes().includes(state.edit.sel) ? 'no free spot nearby: drag it somewhere clear' : 'already at its best nearby spot');
-  }
-});
-$('ffTuneAll').addEventListener('click', () => {
-  if (!editing() || state.edit.tuning) return;
-  // one pass at a time, on the layout it started on: a new layout (a setting changed) stops it
-  const out = state.out, ids = out.pieces.filter((p) => p.placed).map((p) => p.id);
-  let k = 0, better = 0;
-  state.edit.tuning = true;
-  $('ffTuneAll').disabled = true;
-  const done = (msg) => { state.edit.tuning = false; $('ffTuneAll').disabled = false; if (msg) setStatus(msg); };
-  const step = () => {
-    if (state.out !== out || !editing()) { done(); return; }
-    for (let t = 0; t < 3 && k < ids.length; t++, k++) {
-      const r = tune(ids[k]);
-      if (r && r.moved) better++;
-    }
-    setStatus(`fine-tuning ${k}/${ids.length}…`);
-    render();
-    if (k < ids.length) setTimeout(step, 0); else done(`fine-tuned: ${better} of ${ids.length} pieces moved to a better spot`);
-  };
-  step();
-});
-$('ffClear').addEventListener('click', () => {
-  if (!editing()) return;
-  for (const p of state.out.pieces) { if (p.placed) { p.placed = false; pieceChanged(p.id); } }
-  state.edit.sel = -1;
-  editStats();
-  render();
-});
+installEditing({ state, isFree, render, setStatus, setView });
 
 function render() {
   const v = state.view;
@@ -1124,7 +921,7 @@ function download(name, blob) {
 }
 const baseName = () => {
   const n = (s) => (s ? s.name.replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '_') : 'image');
-  return S.sameImage && !isFree() ? `${n(state.images.source)}_shuffled` : `${n(state.images.source)}_to_${n(state.images.target)}`;
+  return sameOn() ? `${n(state.images.source)}_shuffled` : `${n(state.images.source)}_to_${n(state.images.target)}`;
 };
 
 $('exportPng').addEventListener('click', () => {
@@ -1138,9 +935,9 @@ $('exportBpPng').addEventListener('click', () => {
 $('exportBackSvg').addEventListener('click', () => {
   if (!state.out || state.out.mode !== 'twosided') return;
   const sheet = buildBackSheet(state.out, { widthMm: S.printMm, kerfMm: S.kerf });
-  const svg = cutSheetSVG(sheet, state.canvases.result.toDataURL('image/png'), state.out.grid.W, state.out.grid.H)
-    .replace('Source: cut along the red lines, engrave the numbers', 'Back print: print on the reverse, turning the page over left to right');
-  download(`${baseName()}_back_print.svg`, new Blob([svg], { type: 'image/svg+xml' }));
+  const back = cutSheetSVG(sheet, state.canvases.result.toDataURL('image/png'), state.out.grid.W, state.out.grid.H,
+    'Back print: print on the reverse, turning the page over left to right');
+  download(`${baseName()}_back_print.svg`, new Blob([back], { type: 'image/svg+xml' }));
 });
 $('exportCsv').addEventListener('click', () => {
   if (!state.out) return;
@@ -1148,33 +945,31 @@ $('exportCsv').addEventListener('click', () => {
     : state.out.mode === 'twosided' ? twoSidedCSV(state.out) : mappingCSV(state.out.pieces);
   download(`${baseName()}_mapping.csv`, new Blob([csv], { type: 'text/csv' }));
 });
-function svgs() {
+/** The cut sheet ('source') or the layout ('layout') as SVG: only that one's image is encoded. */
+function svg(which) {
+  const C = state.canvases, href = (c, part) => (which === part ? c.toDataURL('image/png') : null);
   if (state.out.mode === 'freeform') {
     return freeformSVGs(state.out, {
-      widthMm: S.printMm, labels: S.labels,
-      sourceHref: state.canvases.source.toDataURL('image/png'),
-      layoutHref: state.canvases.result.toDataURL('image/png'),
-    });
+      widthMm: S.printMm, labels: S.labels, sourceHref: href(C.source, 'source'), layoutHref: href(C.result, 'layout'),
+    })[which];
   }
   if (state.out.mode === 'twosided') {
     // the layout is the solution for B: each number where its piece goes, back up, over a faint B
     const pieces = state.out.pieces.map((p) => ({ ...p, rot: 0 }));
     return pieceMapSVGs(state.out.grid, pieces, {
       widthMm: S.printMm, kerfMm: S.kerf, labels: S.labels, tabs: state.out.settings.tabs, mirrorLayout: true,
-      sourceHref: state.canvases.source.toDataURL('image/png'),
-      layoutHref: state.canvases.target.toDataURL('image/png'),
-    });
+      sourceHref: href(C.source, 'source'), layoutHref: href(C.target, 'layout'),
+    })[which];
   }
   return pieceMapSVGs(state.out.grid, state.out.pieces, {
     widthMm: S.printMm, kerfMm: S.kerf, labels: S.labels,
     tabs: state.out.mode === 'grid' ? state.out.settings.tabs : null,
-    sourceHref: state.canvases.source.toDataURL('image/png'),
-    layoutHref: state.canvases.result.toDataURL('image/png'),
-  });
+    sourceHref: href(C.source, 'source'), layoutHref: href(C.result, 'layout'),
+  })[which];
 }
 $('exportSrcSvg').addEventListener('click', () => {
   if (!state.out) return;
-  download(`${baseName()}_cut_sheet.svg`, new Blob([svgs().source], { type: 'image/svg+xml' }));
+  download(`${baseName()}_cut_sheet.svg`, new Blob([svg('source')], { type: 'image/svg+xml' }));
 });
 $('exportSrcDxf').addEventListener('click', () => {
   if (!state.out) return;
@@ -1183,7 +978,7 @@ $('exportSrcDxf').addEventListener('click', () => {
 });
 $('exportLayoutSvg').addEventListener('click', () => {
   if (!state.out) return;
-  download(`${baseName()}_layout.svg`, new Blob([svgs().layout], { type: 'image/svg+xml' }));
+  download(`${baseName()}_layout.svg`, new Blob([svg('layout')], { type: 'image/svg+xml' }));
 });
 
 // ---------- start ----------
