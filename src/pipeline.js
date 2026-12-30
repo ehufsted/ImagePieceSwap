@@ -15,7 +15,7 @@
 
 import { fromRGBA, toRGBA, rotate90ccw, resampleRect, makeRaster } from './core/raster.js';
 import { gridFor, fitSource, thumbnails, centerOrder } from './core/grid.js';
-import { toSpace, UNIT_LAB_DE } from './core/color.js';
+import { toSpace, UNIT_LAB_DE, errorUnit } from './core/color.js';
 import { recolor } from './core/paletteSwap.js';
 import { solveGreedy, solveOptimal } from './core/assign.js';
 import { buildPieces } from './core/pieces.js';
@@ -132,10 +132,11 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
   const matchSrc = recolor(srcWork, tgtWork, s.colorMatch);
   lap('recolor');
 
-  onProgress('comparing');
-  const A = thumbnails(matchSrc, g, s.k), B = thumbnails(tgtWork, g, s.k);
+  // the two-sided and quadtree layouts make thumbnails of their own
   if (s.layout === 'twosided') return finishTwoSided(srcWork, tgtWork, matchSrc, g, fit, s, timing, lap, onProgress);
   if (s.layout === 'quadtree') return finishQuadtree(srcWork, tgtWork, matchSrc, g, fit, s, timing, lap, onProgress);
+  onProgress('comparing');
+  const A = thumbnails(matchSrc, g, s.k), B = thumbnails(tgtWork, g, s.k);
   const lum = s.compare === 'lum';
   const Ad = s.compare === 'rgb' ? A.data : toSpace(A.data, 'lab');
   const Bd = s.compare === 'rgb' ? B.data : toSpace(B.data, 'lab');
@@ -198,7 +199,7 @@ export function runPipeline(srcRGBA, tgtRGBA, settings = {}, { onProgress = () =
     stats: {
       totalCost: total,
       meanError: pieces.reduce((a, p) => a + p.error, 0) / g.n,
-      errorUnit: { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
+      errorUnit: errorUnit(s.compare),
       moved,
       turned,
       turns,
@@ -245,7 +246,7 @@ function finishQuadtree(srcWork, tgtWork, matchSrc, g, fit, s, timing, lap, onPr
     classes,
     stats: {
       meanError: pieces.reduce((a, p) => a + p.error, 0) / pieces.length,
-      errorUnit: { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
+      errorUnit: errorUnit(s.compare),
       moved, turned,
       turns: allowedTurns(s.rotation, 2, 2).turns,
     },

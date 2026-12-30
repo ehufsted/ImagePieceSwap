@@ -73,13 +73,16 @@ export function pieceMapSVGs(g, pieces, { widthMm = 200, sourceHref = null, layo
   const own = g.quad ? (p) => p.w : () => 0;
   const rects = (key) => (g.quad ? pieces.map((p) => [p[key].x, p[key].y, p.w, p.h]) : null);
   const out = { mode: g.quad ? 'quadtree' : 'grid', grid: g, pieces };
+  // each sheet is made only when read: a download needs one of them
   return {
-    source: cutSheetSVG(buildCutSheet(out, { widthMm, kerfMm, labels, tabs }), sourceHref, g.W, g.H),
-    layout: sheet(g, widthMm, {
-      href: layoutHref, opacity: 0.3, title: 'Layout: place each numbered piece here', rects: rects('dst'),
-      curves: tabs && tabs.style !== 'off' ? tabbedCuts(tabs.style, g, tabs.size || 1, mirrorLayout) : null,
-      labels: pieces.map((p) => [...at(p.dst, p), p.label, p.rot || 0, own(p)]),
-    }),
+    get source() { return cutSheetSVG(buildCutSheet(out, { widthMm, kerfMm, labels, tabs }), sourceHref, g.W, g.H); },
+    get layout() {
+      return sheet(g, widthMm, {
+        href: layoutHref, opacity: 0.3, title: 'Layout: place each numbered piece here', rects: rects('dst'),
+        curves: tabs && tabs.style !== 'off' ? tabbedCuts(tabs.style, g, tabs.size || 1, mirrorLayout) : null,
+        labels: pieces.map((p) => [...at(p.dst, p), p.label, p.rot || 0, own(p)]),
+      });
+    },
   };
 }
 
@@ -155,13 +158,16 @@ function freeSheet(W, H, widthMm, { href, opacity, title, paths, labels, font })
 export function freeformSVGs(out, { widthMm = 200, sourceHref = null, layoutHref = null, labels = true } = {}) {
   const { W, H, n } = out.grid;
   const font = Math.max(2, 0.35 * Math.sqrt((W * H) / Math.max(1, n)) * 0.6);
+  // each sheet is made only when read, as in pieceMapSVGs
   return {
-    source: cutSheetSVG(buildCutSheet(out, { widthMm, labels }), sourceHref, out.source.W, out.source.H),
-    layout: freeSheet(W, H, widthMm, {
-      href: layoutHref, opacity: 0.3, title: 'Layout: place each numbered piece here, its number upright', font,
-      paths: out.pieces.map((p) => loopPath(p.outline, (x, y) => [x, y])),
-      labels: out.pieces.map((p) => [p.c[0], p.c[1], p.label, 0]),
-    }),
+    get source() { return cutSheetSVG(buildCutSheet(out, { widthMm, labels }), sourceHref, out.source.W, out.source.H); },
+    get layout() {
+      return freeSheet(W, H, widthMm, {
+        href: layoutHref, opacity: 0.3, title: 'Layout: place each numbered piece here, its number upright', font,
+        paths: out.pieces.map((p) => loopPath(p.outline, (x, y) => [x, y])),
+        labels: out.pieces.map((p) => [p.c[0], p.c[1], p.label, 0]),
+      });
+    },
   };
 }
 
@@ -195,12 +201,12 @@ export function twoSidedCSV(out) {
  * clipped as the sheet needs), `cut` (red hairlines) and `engrave` (black
  * numbers and their underlines). The image is the source at imgW x imgH pixels.
  */
-export function cutSheetSVG(sheet, href, imgW, imgH) {
+export function cutSheetSVG(sheet, href, imgW, imgH, title = 'Source: cut along the red lines, engrave the numbers') {
   const { W, H, pxPerMm } = sheet;
   const out = [
     `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" ` +
     `width="${r3(W / pxPerMm)}mm" height="${r3(H / pxPerMm)}mm" viewBox="0 0 ${r3(W)} ${r3(H)}">`,
-    '<title>Source: cut along the red lines, engrave the numbers</title>',
+    `<title>${esc(title)}</title>`,
     `<rect width="${r3(W)}" height="${r3(H)}" fill="#fff"/>`,
   ];
   if (href) {

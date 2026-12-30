@@ -31,7 +31,7 @@
 
 import { toRGBA, makeRaster } from './core/raster.js';
 import { thumbnails } from './core/grid.js';
-import { toSpace, UNIT_LAB_DE } from './core/color.js';
+import { toSpace, UNIT_LAB_DE, errorUnit } from './core/color.js';
 import { recolor } from './core/paletteSwap.js';
 import { hungarian, ssd } from './core/assign.js';
 import { allowedTurns, turnThumbs, turnPoint, TURN_NAMES } from './core/turn.js';
@@ -175,7 +175,7 @@ export function finishTwoSided(srcWork, tgtWork, matchA, g, fit, s, timing, lap,
       meanError: (eA + eB) / (2 * g.n),
       errorA: eA / g.n,
       errorB: eB / g.n,
-      errorUnit: { rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[s.compare] || '/255',
+      errorUnit: errorUnit(s.compare),
       moved: g.n,
       turned,
       turns,

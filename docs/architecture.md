@@ -6,7 +6,8 @@ explains its local reasoning.
 ## Layers
 
 ```
-shim/      mulberry32 (copied from HalftoneCuttable; nothing random uses it yet)
+shim/      mulberry32 (copied from HalftoneCuttable; the test harness's seeded
+           noise uses it, the app does not)
 core/      color (sRGB, unit Lab), raster (RGB float rasters, resampling,
            quarter turns), grid (grid size, source fit, thumbnails, middle-out
            order), turn (quarter turns), paletteSwap (the color-match port),
@@ -18,8 +19,10 @@ core/      color (sRGB, unit Lab), raster (RGB float rasters, resampling,
            outlines)
 pipeline.js  the whole chain; imports core/ only; freeform.js for that layout
 worker.js  wraps pipeline.js
-app.js     UI; the only DOM user. app/animate.js draws the Animate view,
-           app/samples.js makes the procedural samples (copied)
+app.js     UI; with app/, the only DOM user. app/animate.js draws the Animate
+           view, app/freeview.js the freeform views, app/edit.js does freeform
+           editing by hand (src/manual.js computes it), app/samples.js makes
+           the procedural samples (copied)
 ```
 
 Dependencies run downward only. The app imports `pipeline.planFit` and

@@ -74,6 +74,9 @@ browsers block its ES modules. Any static server works.
         piece that clashes is moved to the nearest free spot.
       - Pieces that overlap, or sit closer than the kerf, are outlined in red
         and counted in the footer. Exports use the pieces where you put them.
+      - Once you have edited, a change that would lay the pieces out again
+        asks first. Decline, and your edits stay; *Apply settings* runs the
+        new layout when you are ready.
     - The cut sheet prints at the same scale as the layout, with each number
       turned with its piece. Turn the piece until its number is upright, and
       it fits the layout.

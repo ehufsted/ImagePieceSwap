@@ -71,6 +71,9 @@ export const unitToLab = (u, v, w) => [
 /** One unit-Lab step is this many ΔE (CIE76). */
 export const UNIT_LAB_DE = UL_SPAN;
 
+/** The unit errors are reported in, for a compare space (rgb, lab, lum). */
+export const errorUnit = (compare) => ({ rgb: '/255', lab: 'ΔE', lum: 'ΔL' }[compare] || '/255');
+
 /** A new buffer: interleaved sRGB triples converted into `space`. */
 export function toSpace(data, space) {
   if (space === 'rgb') return Float32Array.from(data);
